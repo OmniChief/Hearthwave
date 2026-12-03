@@ -684,7 +684,7 @@ export function listTitles(kind:BrowseKind,userId:number,query='',view:Catalogue
   const lineupIdValue=lineupEnabled ? ukSkyLineup.map(channel=>channel.xmltvId.trim().toLowerCase()).join(',') : '';
   const lineupNameValue=lineupEnabled ? liveLineupOrder.map(title=>title.trim().replace(/#/g,'').toLowerCase()).join(',') : '';
   const lineupPosition=`COALESCE((SELECT MIN(instr(','||?||',', ','||lower(trim(v.epg_id))||',')) FROM variants v WHERE v.title_id=t.id AND v.epg_id<>'' AND instr(','||?||',', ','||lower(trim(v.epg_id))||',')>0),instr(','||?||',', ','||lower(trim(replace(t.title,'#','')))||','))`;
-  const lineupOrderSql=`CASE WHEN ${lineupPosition}=0 THEN 999999 ELSE ${lineupPosition} END`;
+  const lineupOrderSql=lineupEnabled ? `CASE WHEN ${lineupPosition}=0 THEN 999999 ELSE ${lineupPosition} END` : '999999';
   const extraCategoryOrder=`CASE t.live_genre WHEN 'General' THEN 0 WHEN 'Entertainment' THEN 1 WHEN 'Sports' THEN 2 WHEN 'Movies' THEN 3 WHEN 'News' THEN 4 WHEN 'Kids' THEN 5 WHEN 'Documentary' THEN 6 WHEN 'Music' THEN 7 ELSE 8 END`;
   const lineupParams=lineupEnabled ? [lineupIdValue,lineupIdValue,lineupNameValue] : [];
   const order=kind==='channel' ? `${lineupOrderSql},${extraCategoryOrder},t.title COLLATE NOCASE,t.id`:
