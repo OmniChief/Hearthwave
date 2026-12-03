@@ -795,10 +795,10 @@ async function dispatchApi(req:IncomingMessage,res:ServerResponse,url:URL,body:B
     const now=Math.floor(Date.now()/1000);
     const startValue=url.searchParams.get('start'),endValue=url.searchParams.get('end');
     if ((startValue===null)!==(endValue===null)) throw new HttpError(400,'Specify both guide window times.');
-    const start=startValue===null ? Math.floor(now/(6*3600))*6*3600 : Number(startValue);
-    const end=endValue===null ? start+6*3600 : Number(endValue);
-    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start<now-2*86400 || start>now+10*86400 || end<=start || end-start<5*3600 || end-start>7*3600 || end>now+11*86400)
-      throw new HttpError(400,'Choose a six-hour guide window within the imported programme range.');
+    const start=startValue===null ? Math.floor(now/1800)*1800 : Number(startValue);
+    const end=endValue===null ? start+90*60 : Number(endValue);
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start<now-2*86400 || start>now+10*86400 || end-start!==90*60 || start%1800!==0 || end>now+11*86400)
+      throw new HttpError(400,'Choose a 90-minute guide window starting on a half-hour boundary.');
     return send(res,200,{...guideGrid(country,limit,(url.searchParams.get('q') || '').slice(0,120),offsetValue,start,end,current.user.id,view as 'all'|'favourites',genre),country,view,genre,offset:offsetValue,limit,start,end});
   }
   if (path==='/api/guide/channels' && method==='GET') {

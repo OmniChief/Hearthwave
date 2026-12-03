@@ -8,7 +8,7 @@ import { prepareMedia } from './hls-playback.js';
 import { browserPlaybackCapabilities, connectionAdvice, nativeMediaFailure, playbackReport, streamFormat } from './playback-diagnostics.js';
 import { adjacentMedia, mediaQueue, presentation } from './local-media.js';
 
-const state = { session: null, page: 'home', requestView:false, playOffset: 0, playView:'all',liveView:'all', settingsTab: 'sources', kind: 'all', libraryView: 'all', libraryGenre: '', librarySort: 'title', libraryOffset: 0, libraryScroll: 0, libraryRequest: 0, collectionOverview: false, collectionId: 0, collectionName: '', collectionMode: 'manual', liveGroup: 'all', liveCountry: 'all', guideOffset: 0, guideDay: 0, guideSlot: Math.floor(new Date().getHours()/6)*6, guideRequest: 0, query: '', items: [], browseItems: [], mediaQueue: [], channelQueue: [], subtitleTracks: [], stats: null, sources: [], sourceJobs: {}, sourcePollTimer: null, detailId: null, seriesDetail: null, seriesEpisodes: [], seriesRefreshTimer: null, autoplayNext: false, qualityPreference: 'auto', activeTitle: null, variants: [], variantIndex: 0, resolvedUrl: null, playbackRequest: 0, playbackGeneration: 0, playbackAttempts: [], recoveryTimer: null, liveRetryIndex: -1, playbackStarted: false, lastMediaTime: 0, lastProgressSave: 0 };
+const state = { session: null, page: 'home', requestView:false, playOffset: 0, playView:'all',liveView:'all', settingsTab: 'sources', kind: 'all', libraryView: 'all', libraryGenre: '', librarySort: 'title', libraryOffset: 0, libraryScroll: 0, libraryRequest: 0, collectionOverview: false, collectionId: 0, collectionName: '', collectionMode: 'manual', liveGroup: 'all', liveCountry: 'all', guideOffset: 0, guideHourOffset: 0, guideRequest: 0, guideClockTimer: null, query: '', items: [], browseItems: [], mediaQueue: [], channelQueue: [], subtitleTracks: [], stats: null, sources: [], sourceJobs: {}, sourcePollTimer: null, detailId: null, seriesDetail: null, seriesEpisodes: [], seriesRefreshTimer: null, autoplayNext: false, qualityPreference: 'auto', activeTitle: null, variants: [], variantIndex: 0, resolvedUrl: null, playbackRequest: 0, playbackGeneration: 0, playbackAttempts: [], recoveryTimer: null, liveRetryIndex: -1, playbackStarted: false, lastMediaTime: 0, lastProgressSave: 0 };
 let releaseMedia = () => {};
 let failedPlaybackGeneration = -1;
 let latestUpdateCheck = null;
@@ -108,7 +108,8 @@ async function navigate(destination, recordHistory = true) {
   state.requestView=false;
   state.guideOffset = 0;
   state.guideRequest++;
-  if (next === 'live') { state.guideDay=0;state.guideSlot=Math.floor(new Date().getHours()/6)*6; }
+  if (next === 'live') state.guideHourOffset=0;
+  else if(state.guideClockTimer){clearInterval(state.guideClockTimer);state.guideClockTimer=null;}
   state.libraryRequest++;
   clearTimeout(state.sourcePollTimer);clearTimeout(activityTimer);clearTimeout(updatePollTimer);workers.stopPolling();
   state.seriesDetail = null;
@@ -365,15 +366,13 @@ function positionGuideProgrammes(root) {
 }
 async function renderGuideGrid() {
   const request=++state.guideRequest;
-  const today=new Date();
-  const day=new Date(today.getFullYear(),today.getMonth(),today.getDate()+state.guideDay);
-  const beginning=new Date(day.getFullYear(),day.getMonth(),day.getDate(),state.guideSlot);
-  const ending=new Date(day.getFullYear(),day.getMonth(),day.getDate(),state.guideSlot+6);
-  const start=Math.floor(beginning.getTime()/1000),end=Math.floor(ending.getTime()/1000);
-  const windowMs=(end-start)*1000;
+  const windowMs=90*60*1000;
+  const windowStartMs=Math.floor(Date.now()/1800000)*1800000+state.guideHourOffset*3600000;
+  const windowEndMs=windowStartMs+windowMs;
+  const start=Math.floor(windowStartMs/1000),end=Math.floor(windowEndMs/1000);
   const clock=value=>new Date(value).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'});
-  const windowLabel=day.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'short'});
-  const country=state.liveCountry==='all'?'':state.liveCountry;
+  const windowLabel=new Date(windowStartMs).toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'short'});
+  const country='';
   const genre=state.liveGroup==='all'?'':state.liveGroup;
   const result=await api(`/api/guide/grid?country=${encodeURIComponent(country)}&view=${encodeURIComponent(state.liveView)}&genre=${encodeURIComponent(genre)}&limit=30&offset=${state.guideOffset}&q=${encodeURIComponent(state.query)}&start=${start}&end=${end}`);
   if (state.page !== 'live' || request!==state.guideRequest) return;
@@ -388,28 +387,55 @@ async function renderGuideGrid() {
     ?Object.entries(genreCounts).filter(([name])=>name.endsWith('/24/7')).reduce((total,[,count])=>total+count,0)
     :genreCounts[subcategory]||0;
   const genreButtons=genres.map(item=>`<button class="pill ${activeGenre===item?'active':''}" data-group="${item}">${item} (${genreCounts[item]||0})</button>`).join('');
-  const windowBeginning=start*1000;
+  const ticks=Array.from({length:4},(_,index)=>windowStartMs+index*30*60000);
   const renderProgramme=(entry,row)=>{
     const {programme,index,from,until,left,width}=entry;
     const playing=from<=Date.now() && until>Date.now();
-    return `<button type="button" class="guide-programme ${playing?'is-current':''}" data-guide-left="${left.toFixed(6)}" data-guide-width="${width.toFixed(6)}" data-guide-programme="${row.id}" data-programme-index="${index}" title="${esc(programme.title)} · ${esc(clock(from))}–${esc(clock(until))}" aria-label="${esc(programme.title)} on ${esc(row.title)}, ${esc(clock(from))} to ${esc(clock(until))}"><span class="guide-programme-copy"><strong>${esc(programme.title)}</strong><small>${esc(clock(from))}–${esc(clock(until))}</small></span></button>`;
+    return `<button type="button" class="guide-programme ${playing?'is-current':''}" data-guide-left="${left.toFixed(6)}" data-guide-width="${width.toFixed(6)}" data-guide-start="${from}" data-guide-end="${until}" data-guide-programme="${row.id}" data-programme-index="${index}" title="${esc(programme.title)} · ${esc(clock(from))}–${esc(clock(until))}" aria-label="${esc(programme.title)} on ${esc(row.title)}, ${esc(clock(from))} to ${esc(clock(until))}"><span class="guide-programme-copy"><strong>${esc(programme.title)}</strong><small>${esc(clock(from))}–${esc(clock(until))}</small></span><span class="guide-progress-fill"></span></button>`;
   };
   page.innerHTML=`<div class="preview-banner">Programme listings for your available channels from imported XMLTV feeds. Browse times in your device's timezone; channels without matched guide data can still be played.</div>
-    ${heading('Programme guide',`${result.total} channel${result.total===1?'':'s'} · ${esc(windowLabel)} · ${esc(clock(beginning))}–${esc(clock(ending))}`)}
+    ${heading('Programme guide',`${result.total} channel${result.total===1?'':'s'} · ${esc(windowLabel)} · ${esc(clock(windowStartMs))}–${esc(clock(windowEndMs))}`)}
     <div class="toolbar"><button class="pill ${state.liveView==='all'?'active':''}" data-live-view="all">All channels</button><button class="pill ${state.liveView==='favourites'?'active':''}" data-live-view="favourites">★ Favourites</button></div>
-    <div class="toolbar">${[['all','All regions'],['GB','United Kingdom'],['US','United States'],['other','Other']].map(([key,label])=>`<button class="pill ${state.liveCountry===key?'active':''}" data-country="${key}">${label}</button>`).join('')}</div>
     <div class="toolbar genre-rail"><button class="pill ${activeGenre==='all'?'active':''}" data-group="all">All genres</button>${genreButtons}</div>
     <div class="toolbar subcategory-rail" ${subcategoryCount?'':'hidden'}><button class="pill genre-subcategory ${state.liveGroup===subcategory?'active':''}" data-group="${subcategory}">24/7</button></div>
-    <div class="guide-navigation"><div class="guide-date-nav"><button class="button button-quiet button-small" data-guide-day="-1" ${state.guideDay===0?'disabled':''}>← Previous day</button><strong>${esc(windowLabel)}</strong><button class="button button-quiet button-small" data-guide-day="1" ${state.guideDay===6?'disabled':''}>Next day →</button></div><div class="guide-slot-nav">${[0,6,12,18].map(hour=>`<button class="pill ${state.guideSlot===hour?'active':''}" data-guide-slot="${hour}">${String(hour).padStart(2,'0')}:00–${String(hour+6).padStart(2,'0')}:00</button>`).join('')}<button class="button button-primary button-small" data-guide-now>Now</button></div></div>
+    <div class="guide-time-toolbar"><div class="guide-time-actions"><button class="button button-quiet button-small" data-guide-hour="-1">← Earlier</button><button class="button button-primary button-small" data-guide-reset>Now</button><button class="button button-quiet button-small" data-guide-hour="1">Later →</button></div><div class="guide-time-status"><strong>${esc(windowLabel)}</strong><span>${esc(clock(windowStartMs))}–${esc(clock(windowEndMs))}</span><span>Current time <b data-guide-current-clock>${esc(clock(Date.now()))}</b></span></div></div>
     <div id="guide-programme-details" class="guide-programme-details" hidden></div>
-    <div class="guide-scroll" tabindex="0" aria-label="Programme guide timeline, scroll horizontally to see more hours"><div class="guide-ruler"><span>Channel</span><div>${[0,1,2].map(index=>`<span>${esc(clock(windowBeginning+index*windowMs/3))}</span>`).join('')}<span>${esc(clock(ending))}</span></div></div>
+    <div class="guide-scroll" data-guide-window-start="${windowStartMs}" tabindex="0" aria-label="Programme guide timeline showing the next 90 minutes"><div class="guide-ruler"><span>Channel</span><div>${ticks.map((tick,index)=>`<span data-guide-axis="${index}">${esc(clock(tick))}</span>`).join('')}<i class="guide-now-marker" data-guide-ruler-now aria-hidden="true"></i></div></div>
     ${result.items.length?`<div class="guide-grid">${result.items.map(row=>{
       const image=typeof row.artwork==='string' && /^https?:\/\//i.test(row.artwork)?`<img src="${esc(row.artwork)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:'';
-      const programmes=guideProgrammeLayout(row.guide.programmes,windowBeginning,windowBeginning+windowMs);
-      return `<div class="guide-row"><div class="guide-channel"><div class="guide-logo"><span>▻</span>${image}</div><div class="guide-channel-text"><strong>${esc(row.title)}</strong><small>${esc(row.channel_country || 'Unspecified region')}</small></div>${row.source_count?`<button class="button button-quiet button-small" data-play="${row.id}">Watch</button>`:`<span class="field-note">No connection</span>`}</div><div class="guide-timeline">${programmes.length?programmes.map(entry=>renderProgramme(entry,row)).join(''):'<span class="guide-empty-slot">No matched programme data in this window</span>'}</div></div>`;
-    }).join('')}</div>`:emptyState('No channels match these filters','Try All channels, All regions, or All genres, or import channels in Settings → Sources.','▻')}</div>
+      const programmes=guideProgrammeLayout(row.guide.programmes,windowStartMs,windowEndMs);
+      const alwaysOn=/\b24\s*\/\s*7\b/i.test(row.title)||/\b24\s*\/\s*7\b/i.test(row.group_name||'');
+      const alwaysOnName=row.title.replace(/\s*24\s*\/\s*7\s*/ig,' ').replace(/\s+/g,' ').trim()||row.title;
+      const emptyLabel=alwaysOn?alwaysOnName:'No matched programme data in this window';
+      return `<div class="guide-row"><div class="guide-channel"><div class="guide-logo"><span>▻</span>${image}</div><div class="guide-channel-text"><strong>${esc(row.title)}</strong><small>${esc(row.channel_country || 'Unspecified region')}</small></div>${row.source_count?`<button class="button button-quiet button-small" data-play="${row.id}">Watch</button>`:`<span class="field-note">No connection</span>`}</div><div class="guide-timeline">${programmes.length?programmes.map(entry=>renderProgramme(entry,row)).join(''):`<span class="guide-empty-slot ${alwaysOn?'is-always-on':''}">${esc(emptyLabel)}</span>`}<i class="guide-now-marker" data-guide-row-now aria-hidden="true"></i></div></div>`;
+    }).join('')}</div>`:emptyState('No channels match these filters','Try All channels or All genres, or import channels in Settings → Sources.','▻')}</div>
     <div class="guide-pagination"><span>${result.total?`${result.offset+1}–${result.offset+result.items.length} of ${result.total} channels`:'No matching channels'}</span><div><button class="button button-quiet button-small" data-guide-page="-1" ${result.offset===0?'disabled':''}>← Previous channels</button><button class="button button-quiet button-small" data-guide-page="1" ${result.offset+result.items.length>=result.total?'disabled':''}>More channels →</button></div></div>`;
   positionGuideProgrammes(page);
+  updateGuideGridClock();
+  clearInterval(state.guideClockTimer);
+  state.guideClockTimer=setInterval(updateGuideGridClock,10000);
+}
+
+function updateGuideGridClock() {
+  if(state.page!=='live')return;
+  const now=Date.now();
+  const clockElement=$('[data-guide-current-clock]');
+  if(clockElement)clockElement.textContent=new Date(now).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  const timeline=$('[data-guide-window-start]');
+  if(state.guideHourOffset===0 && timeline && Math.floor(now/1800000)*1800000!==Number(timeline.dataset.guideWindowStart)) { renderGuideGrid().catch(error=>notify(error.message,true)); return; }
+  const start=Math.floor(now/1800000)*1800000+state.guideHourOffset*3600000;
+  const end=start+90*60000;
+  const percent=value=>Math.max(0,Math.min(100,(value-start)/(end-start)*100));
+  const ruler=$('[data-guide-ruler-now]');
+  if(ruler){ruler.style.display=now>=start&&now<=end?'block':'none';ruler.style.left=percent(now)+'%';}
+  page.querySelectorAll('[data-guide-row-now]').forEach(marker=>{marker.style.display=now>=start&&now<=end?'block':'none';marker.style.left=percent(now)+'%';});
+  page.querySelectorAll('[data-guide-start][data-guide-end]').forEach(button=>{
+    const from=Number(button.dataset.guideStart),until=Number(button.dataset.guideEnd),playing=from<=now&&until>now;
+    button.classList.toggle('is-current',playing);
+    const fill=button.querySelector('.guide-progress-fill');
+    const progress=playing?Math.max(0,Math.min(100,(now-from)/(until-from)*100)):0;
+    if(fill)fill.style.width=progress+'%';
+  });
 }
 
 const settingsSections = [ ['sources','Sources'],['metadata','Metadata & Guide'],['users','Users & Access'],['workers','Downloads & Workers'],['appearance','Appearance & Playback'],['system','System'] ];
@@ -1257,9 +1283,8 @@ page.addEventListener('click', async event => {
     try {await renderPage();window.scrollTo({top:0,behavior:'instant'});}catch(error){notify(error.message,true);}
     return;
   }
-  if (target.dataset.guideSlot !== undefined) {state.guideSlot=Number(target.dataset.guideSlot);return renderPage();}
-  if (target.dataset.guideDay !== undefined) {state.guideDay=Math.max(0,Math.min(6,state.guideDay+Number(target.dataset.guideDay)));return renderPage();}
-  if (target.hasAttribute('data-guide-now')) {state.guideDay=0;state.guideSlot=Math.floor(new Date().getHours()/6)*6;return renderPage();}
+  if (target.dataset.guideHour !== undefined) {state.guideHourOffset+=Number(target.dataset.guideHour);state.guideOffset=0;return renderGuideGrid();}
+  if (target.hasAttribute('data-guide-reset')) {state.guideHourOffset=0;state.guideOffset=0;return renderGuideGrid();}
   if (target.dataset.guidePage !== undefined) {state.guideOffset=Math.max(0,state.guideOffset+Number(target.dataset.guidePage)*30);return renderPage();}
   if (target.dataset.guideProgramme !== undefined) {
     const row=state.items.find(item=>String(item.id)===target.dataset.guideProgramme);
