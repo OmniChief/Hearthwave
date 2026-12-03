@@ -774,17 +774,16 @@ async function dispatchApi(req:IncomingMessage,res:ServerResponse,url:URL,body:B
   }
   if (path==='/api/guide/grid' && method==='GET') {
     const country=url.searchParams.get('country') || '';
-    if (!['','GB','US'].includes(country)) throw new HttpError(400,'Unknown guide region.');
+    if (!['','GB','US','other'].includes(country)) throw new HttpError(400,'Unknown guide region.');
+    const view=url.searchParams.get('view') || 'all';
+    if(!['all','favourites'].includes(view)) throw new HttpError(400,'Unknown guide channel view.');
+    const genre=url.searchParams.get('genre') || '';
+    const liveSubcategoryParent=genre.endsWith('/24/7')?genre.slice(0,-5):'';
+    const validLiveGenre=genre==='24/7' || liveGenres.includes(genre as typeof liveGenres[number]) || !!liveSubcategoryParent && liveGenres.includes(liveSubcategoryParent as typeof liveGenres[number]);
+    if(genre && !validLiveGenre) throw new HttpError(400,'Unknown guide genre.');
     const limit=Math.floor(Math.min(60,Math.max(1,Number(url.searchParams.get('limit') || 30) || 30)));
     const offsetValue=Number(url.searchParams.get('offset') || 0);
     if (!Number.isSafeInteger(offsetValue) || offsetValue<0 || offsetValue>20000) throw new HttpError(400,'Invalid guide page.');
-    const idsValue=url.searchParams.get('ids');
-    let channelIds:number[]|undefined;
-    if(idsValue!==null){
-      const parts=idsValue?idsValue.split(','):[];
-      if(idsValue.length>800||parts.length>60||parts.some(value=>!/^[1-9]\d*$/.test(value))||new Set(parts).size!==parts.length) throw new HttpError(400,'Invalid guide channel selection.');
-      channelIds=parts.map(Number);
-    }
     const now=Math.floor(Date.now()/1000);
     const startValue=url.searchParams.get('start'),endValue=url.searchParams.get('end');
     if ((startValue===null)!==(endValue===null)) throw new HttpError(400,'Specify both guide window times.');
@@ -792,7 +791,7 @@ async function dispatchApi(req:IncomingMessage,res:ServerResponse,url:URL,body:B
     const end=endValue===null ? start+6*3600 : Number(endValue);
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start<now-2*86400 || start>now+10*86400 || end<=start || end-start<5*3600 || end-start>7*3600 || end>now+11*86400)
       throw new HttpError(400,'Choose a six-hour guide window within the imported programme range.');
-    return send(res,200,{...guideGrid(country,limit,(url.searchParams.get('q') || '').slice(0,120),offsetValue,start,end,channelIds),country,offset:offsetValue,limit,start,end});
+    return send(res,200,{...guideGrid(country,limit,(url.searchParams.get('q') || '').slice(0,120),offsetValue,start,end,current.user.id,view as 'all'|'favourites',genre),country,view,genre,offset:offsetValue,limit,start,end});
   }
   if (path==='/api/guide/channels' && method==='GET') {
     if (current.user.role!=='admin') throw new HttpError(403,'Administrator access required.');

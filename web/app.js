@@ -8,7 +8,7 @@ import { prepareMedia } from './hls-playback.js';
 import { browserPlaybackCapabilities, connectionAdvice, nativeMediaFailure, playbackReport, streamFormat } from './playback-diagnostics.js';
 import { adjacentMedia, mediaQueue, presentation } from './local-media.js';
 
-const state = { session: null, page: 'home', requestView:false, playOffset: 0, playView:'all',liveView:'all', settingsTab: 'sources', kind: 'all', libraryView: 'all', libraryGenre: '', librarySort: 'title', libraryOffset: 0, libraryScroll: 0, libraryRequest: 0, collectionOverview: false, collectionId: 0, collectionName: '', collectionMode: 'manual', liveGroup: 'all', liveCountry: 'all', liveOffset: 0, liveRequest: 0, guideView: false, guideStandalone:false, guideCountry: '', guideOffset: 0, guideChannelIds: [], guideDay: 0, guideSlot: Math.floor(new Date().getHours()/6)*6, guideRequest: 0, query: '', items: [], browseItems: [], mediaQueue: [], channelQueue: [], subtitleTracks: [], stats: null, sources: [], sourceJobs: {}, sourcePollTimer: null, detailId: null, seriesDetail: null, seriesEpisodes: [], seriesRefreshTimer: null, autoplayNext: false, qualityPreference: 'auto', activeTitle: null, variants: [], variantIndex: 0, resolvedUrl: null, playbackRequest: 0, playbackGeneration: 0, playbackAttempts: [], recoveryTimer: null, liveRetryIndex: -1, playbackStarted: false, lastMediaTime: 0, lastProgressSave: 0 };
+const state = { session: null, page: 'home', requestView:false, playOffset: 0, playView:'all',liveView:'all', settingsTab: 'sources', kind: 'all', libraryView: 'all', libraryGenre: '', librarySort: 'title', libraryOffset: 0, libraryScroll: 0, libraryRequest: 0, collectionOverview: false, collectionId: 0, collectionName: '', collectionMode: 'manual', liveGroup: 'all', liveCountry: 'all', guideOffset: 0, guideDay: 0, guideSlot: Math.floor(new Date().getHours()/6)*6, guideRequest: 0, query: '', items: [], browseItems: [], mediaQueue: [], channelQueue: [], subtitleTracks: [], stats: null, sources: [], sourceJobs: {}, sourcePollTimer: null, detailId: null, seriesDetail: null, seriesEpisodes: [], seriesRefreshTimer: null, autoplayNext: false, qualityPreference: 'auto', activeTitle: null, variants: [], variantIndex: 0, resolvedUrl: null, playbackRequest: 0, playbackGeneration: 0, playbackAttempts: [], recoveryTimer: null, liveRetryIndex: -1, playbackStarted: false, lastMediaTime: 0, lastProgressSave: 0 };
 let releaseMedia = () => {};
 let failedPlaybackGeneration = -1;
 let latestUpdateCheck = null;
@@ -106,14 +106,10 @@ async function navigate(destination, recordHistory = true) {
   const next = headings[destination] ? destination : 'home';
   if (recordHistory) rememberPage(next);
   state.requestView=false;
-  state.guideView = next === 'live';
-  state.guideStandalone = next === 'live';
   state.guideOffset = 0;
   state.guideRequest++;
-  state.guideChannelIds = [];
-  if (state.guideView) { state.guideDay=0;state.guideSlot=Math.floor(new Date().getHours()/6)*6; }
+  if (next === 'live') { state.guideDay=0;state.guideSlot=Math.floor(new Date().getHours()/6)*6; }
   state.libraryRequest++;
-  state.liveRequest++;
   clearTimeout(state.sourcePollTimer);clearTimeout(activityTimer);clearTimeout(updatePollTimer);workers.stopPolling();
   state.seriesDetail = null;
   state.detailId = null;
@@ -122,7 +118,7 @@ async function navigate(destination, recordHistory = true) {
   state.page = next;
   $('#page-title').textContent = headings[state.page];
   document.querySelectorAll('[data-page]').forEach(el => el.classList.toggle('selected', el.dataset.page === state.page));
-  $('#global-search').placeholder = state.page === 'live' ? 'Search live channels' : 'Search your entertainment';
+  $('#global-search').placeholder = state.page === 'live' ? 'Search programme guide channels' : 'Search your entertainment';
   if (state.page !== 'library' && state.page !== 'live') { state.query = ''; $('#global-search').value = ''; }
   window.scrollTo({ top:0, behavior:'instant' });
   try { await renderPage(); } catch (error) { page.innerHTML = emptyState('Something went wrong', error.message, '⚠'); }
@@ -337,35 +333,6 @@ async function showGuideMappingEditor(titleId,query='') {
   } catch (error) { if (editor.isConnected) editor.innerHTML=`<p class="field-note alert-note">${esc(error.message)}</p>`; }
 }
 
-async function renderLive() {
-  if (state.guideView) return renderGuideGrid();
-  const request=++state.liveRequest;
-  const result = await api(`/api/catalogue?kind=channel&q=${encodeURIComponent(state.query)}&view=${state.liveView}&limit=60&offset=${state.liveOffset}&country=${encodeURIComponent(state.liveCountry==='all'?'':state.liveCountry)}&genre=${encodeURIComponent(state.liveGroup==='all'?'':state.liveGroup)}`);
-  if(state.page!=='live' || state.guideView || request!==state.liveRequest) return;
-  if(state.liveOffset && state.liveOffset>=result.total) {state.liveOffset=Math.max(0,Math.ceil(result.total/60)-1)*60;return renderLive();}
-  const countries=[['all','All regions'],['GB','United Kingdom'],['US','United States'],['other','Other']];
-  const genreCounts=Object.fromEntries(result.genres.map(item=>[item.name,item.count]));
-  const activeGenre=state.liveGroup.endsWith('/24/7')?state.liveGroup.slice(0,-5):state.liveGroup==='24/7'?'all':state.liveGroup;
-  const genres=liveGenres.filter(genre=>(genreCounts[genre]||0)>0 || genre===activeGenre);
-  const subcategory=activeGenre==='all'?'24/7':`${activeGenre}/24/7`;
-  const subcategoryCount=activeGenre==='all'
-    ? Object.entries(genreCounts).filter(([name])=>name.endsWith('/24/7')).reduce((total,[,count])=>total+count,0)
-    : genreCounts[subcategory]||0;
-  const genreButtons=genres.map(genre=>`<button class="pill ${activeGenre===genre?'active':''}" data-group="${genre}">${genre} (${genreCounts[genre]||0})</button>`).join('');
-  const selected=result.items;
-  state.items=result.items;
-  state.channelQueue=selected.filter(item=>item.source_count>0).map(item=>item.id);
-  page.innerHTML = `<div class="preview-banner">The supplied channel lineup defines the order. XMLTV programme data is matched onto those channels without changing their positions. Provider channels not in the lineup appear afterwards.</div>
-    <div class="toolbar"><button class="pill ${state.liveView==='all'?'active':''}" data-live-view="all">All channels</button><button class="pill ${state.liveView==='favourites'?'active':''}" data-live-view="favourites">★ Favourites</button></div>
-    <div class="toolbar">${countries.map(([key,label])=>`<button class="pill ${state.liveCountry===key?'active':''}" data-country="${key}">${label}</button>`).join('')}</div>
-    <div class="toolbar genre-rail"><button class="pill ${activeGenre==='all'?'active':''}" data-group="all">All genres</button>${genreButtons}</div>
-    <div class="toolbar subcategory-rail" ${subcategoryCount?'':'hidden'}><button class="pill genre-subcategory ${state.liveGroup===subcategory?'active':''}" data-group="${subcategory}">24/7</button></div>
-    ${heading('Your live lineup', `${result.total} channel${result.total===1?'':'s'} · ${genres.length} genre${genres.length===1?'':'s'}`, '<button class="button button-quiet button-small" data-guide-view="open">Programme guide</button>')}
-    ${selected.length ? `<div class="live-list">${selected.map(liveCard).join('')}</div>` : emptyState('No channels to show', 'Import an M3U playlist or create a direct channel in Settings > Sources.', '▻')}
-    ${cataloguePager(result,'live')}
-    <section class="surface" id="guide-panel" hidden></section>`;
-}
-
 function localGuideTime(value) {
   if (!value) return 'Time unavailable';
   if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(value) || !/(?:Z|[+-]\d\d:\d\d)$/.test(value)) return value;
@@ -406,11 +373,21 @@ async function renderGuideGrid() {
   const windowMs=(end-start)*1000;
   const clock=value=>new Date(value).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'});
   const windowLabel=day.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'short'});
-  const selection=state.guideChannelIds.length?`&ids=${encodeURIComponent(state.guideChannelIds.join(','))}`:'';
-  const result=await api(`/api/guide/grid?country=${encodeURIComponent(state.guideCountry)}&limit=30&offset=${state.guideOffset}${selection}&q=${encodeURIComponent(state.query)}&start=${start}&end=${end}`);
-  if (state.page !== 'live' || !state.guideView || request!==state.guideRequest) return;
+  const country=state.liveCountry==='all'?'':state.liveCountry;
+  const genre=state.liveGroup==='all'?'':state.liveGroup;
+  const result=await api(`/api/guide/grid?country=${encodeURIComponent(country)}&view=${encodeURIComponent(state.liveView)}&genre=${encodeURIComponent(genre)}&limit=30&offset=${state.guideOffset}&q=${encodeURIComponent(state.query)}&start=${start}&end=${end}`);
+  if (state.page !== 'live' || request!==state.guideRequest) return;
+  if(state.guideOffset&&state.guideOffset>=result.total){state.guideOffset=Math.max(0,Math.ceil(result.total/30)-1)*30;return renderGuideGrid();}
   state.items=result.items;
   state.channelQueue=result.items.filter(item=>item.source_count>0).map(item=>item.id);
+  const genreCounts=Object.fromEntries(result.genres.map(item=>[item.name,item.count]));
+  const activeGenre=state.liveGroup.endsWith('/24/7')?state.liveGroup.slice(0,-5):state.liveGroup==='24/7'?'all':state.liveGroup;
+  const genres=liveGenres.filter(item=>(genreCounts[item]||0)>0||item===activeGenre);
+  const subcategory=activeGenre==='all'?'24/7':`${activeGenre}/24/7`;
+  const subcategoryCount=activeGenre==='all'
+    ?Object.entries(genreCounts).filter(([name])=>name.endsWith('/24/7')).reduce((total,[,count])=>total+count,0)
+    :genreCounts[subcategory]||0;
+  const genreButtons=genres.map(item=>`<button class="pill ${activeGenre===item?'active':''}" data-group="${item}">${item} (${genreCounts[item]||0})</button>`).join('');
   const windowBeginning=start*1000;
   const renderProgramme=(entry,row)=>{
     const {programme,index,from,until,left,width}=entry;
@@ -418,8 +395,11 @@ async function renderGuideGrid() {
     return `<button type="button" class="guide-programme ${playing?'is-current':''}" data-guide-left="${left.toFixed(6)}" data-guide-width="${width.toFixed(6)}" data-guide-programme="${row.id}" data-programme-index="${index}" title="${esc(programme.title)} · ${esc(clock(from))}–${esc(clock(until))}" aria-label="${esc(programme.title)} on ${esc(row.title)}, ${esc(clock(from))} to ${esc(clock(until))}"><span class="guide-programme-copy"><strong>${esc(programme.title)}</strong><small>${esc(clock(from))}–${esc(clock(until))}</small></span></button>`;
   };
   page.innerHTML=`<div class="preview-banner">Programme listings for your available channels from imported XMLTV feeds. Browse times in your device's timezone; channels without matched guide data can still be played.</div>
-    ${heading('Programme guide',`${esc(windowLabel)} · ${esc(clock(beginning))}–${esc(clock(ending))}`,'<button class="button button-quiet button-small" data-guide-view="close">← Live channels</button>')}
-    <div class="toolbar">${[['','All'],['GB','United Kingdom'],['US','United States']].map(([key,label])=>`<button class="pill ${state.guideCountry===key?'active':''}" data-guide-country="${key}">${label}</button>`).join('')}</div>
+    ${heading('Programme guide',`${result.total} channel${result.total===1?'':'s'} · ${esc(windowLabel)} · ${esc(clock(beginning))}–${esc(clock(ending))}`)}
+    <div class="toolbar"><button class="pill ${state.liveView==='all'?'active':''}" data-live-view="all">All channels</button><button class="pill ${state.liveView==='favourites'?'active':''}" data-live-view="favourites">★ Favourites</button></div>
+    <div class="toolbar">${[['all','All regions'],['GB','United Kingdom'],['US','United States'],['other','Other']].map(([key,label])=>`<button class="pill ${state.liveCountry===key?'active':''}" data-country="${key}">${label}</button>`).join('')}</div>
+    <div class="toolbar genre-rail"><button class="pill ${activeGenre==='all'?'active':''}" data-group="all">All genres</button>${genreButtons}</div>
+    <div class="toolbar subcategory-rail" ${subcategoryCount?'':'hidden'}><button class="pill genre-subcategory ${state.liveGroup===subcategory?'active':''}" data-group="${subcategory}">24/7</button></div>
     <div class="guide-navigation"><div class="guide-date-nav"><button class="button button-quiet button-small" data-guide-day="-1" ${state.guideDay===0?'disabled':''}>← Previous day</button><strong>${esc(windowLabel)}</strong><button class="button button-quiet button-small" data-guide-day="1" ${state.guideDay===6?'disabled':''}>Next day →</button></div><div class="guide-slot-nav">${[0,6,12,18].map(hour=>`<button class="pill ${state.guideSlot===hour?'active':''}" data-guide-slot="${hour}">${String(hour).padStart(2,'0')}:00–${String(hour+6).padStart(2,'0')}:00</button>`).join('')}<button class="button button-primary button-small" data-guide-now>Now</button></div></div>
     <div id="guide-programme-details" class="guide-programme-details" hidden></div>
     <div class="guide-scroll" tabindex="0" aria-label="Programme guide timeline, scroll horizontally to see more hours"><div class="guide-ruler"><span>Channel</span><div>${[0,1,2].map(index=>`<span>${esc(clock(windowBeginning+index*windowMs/3))}</span>`).join('')}<span>${esc(clock(ending))}</span></div></div>
@@ -427,7 +407,7 @@ async function renderGuideGrid() {
       const image=typeof row.artwork==='string' && /^https?:\/\//i.test(row.artwork)?`<img src="${esc(row.artwork)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:'';
       const programmes=guideProgrammeLayout(row.guide.programmes,windowBeginning,windowBeginning+windowMs);
       return `<div class="guide-row"><div class="guide-channel"><div class="guide-logo"><span>▻</span>${image}</div><div class="guide-channel-text"><strong>${esc(row.title)}</strong><small>${esc(row.channel_country || 'Unspecified region')}</small></div>${row.source_count?`<button class="button button-quiet button-small" data-play="${row.id}">Watch</button>`:`<span class="field-note">No connection</span>`}</div><div class="guide-timeline">${programmes.length?programmes.map(entry=>renderProgramme(entry,row)).join(''):'<span class="guide-empty-slot">No matched programme data in this window</span>'}</div></div>`;
-    }).join('')}</div>`:emptyState('No live channels yet','Import channels in Settings → Sources to populate the lineup.','▻')}</div>
+    }).join('')}</div>`:emptyState('No channels match these filters','Try All channels, All regions, or All genres, or import channels in Settings → Sources.','▻')}</div>
     <div class="guide-pagination"><span>${result.total?`${result.offset+1}–${result.offset+result.items.length} of ${result.total} channels`:'No matching channels'}</span><div><button class="button button-quiet button-small" data-guide-page="-1" ${result.offset===0?'disabled':''}>← Previous channels</button><button class="button button-quiet button-small" data-guide-page="1" ${result.offset+result.items.length>=result.total?'disabled':''}>More channels →</button></div></div>`;
   positionGuideProgrammes(page);
 }
@@ -669,7 +649,7 @@ async function renderPage() {
   switch (state.page) {
     case 'home': return renderHome();
     case 'library': return renderLibrary();
-    case 'live': return renderLive();
+    case 'live': return renderGuideGrid();
     case 'play': return renderGames();
     case 'settings': return renderSettings();
     case 'community': case 'my-space': return space.render(state.page);
@@ -1081,7 +1061,6 @@ $('#sign-out').addEventListener('click', async () => {
 $('#global-search').addEventListener('input', (event) => {
   state.query = event.target.value;
   state.libraryOffset=0;
-  state.liveOffset=0;
   state.playOffset=0;
   state.guideOffset = 0;
   state.detailId = null;
@@ -1263,20 +1242,18 @@ page.addEventListener('click', async event => {
   if (target.hasAttribute('data-continue')) {state.libraryView='continue';state.librarySort='activity';state.libraryOffset=0;return navigate('library');}
   if (target.dataset.page) return navigate(target.dataset.page);
   if(target.hasAttribute('data-home-watchlist')){state.libraryView='watchlist';state.kind='all';state.libraryGenre='';state.collectionId=0;state.collectionOverview=false;state.libraryOffset=0;return navigate('library');}
-  if(target.hasAttribute('data-home-live-favourites')){state.liveView='favourites';state.liveGroup='all';state.liveCountry='all';state.liveOffset=0;return navigate('live');}
-  if(target.dataset.liveView){state.liveView=target.dataset.liveView;state.liveOffset=0;state.liveGroup='all';return renderPage();}
+  if(target.hasAttribute('data-home-live-favourites')){state.liveView='favourites';state.liveGroup='all';state.liveCountry='all';state.guideOffset=0;return navigate('live');}
+  if(target.dataset.liveView){state.liveView=target.dataset.liveView;state.guideOffset=0;state.liveGroup='all';return renderPage();}
   if(target.dataset.playView){state.playView=target.dataset.playView;state.playOffset=0;return renderPage();}
   if(target.dataset.watchlist){try{await api(`/api/titles/${target.dataset.watchlist}/watchlist`,{method:'POST',body:{include:target.dataset.next==='1'}});await renderPage();}catch(error){notify(error.message,true);}return;}
   if (target.dataset.libraryView) {state.libraryView=target.dataset.libraryView;state.libraryOffset=0;if(state.libraryView==='continue') state.librarySort='activity';return renderPage();}
   if (target.dataset.catalogueMove) {
     const scope=target.dataset.catalogueMove;
-    if (!['library','live','play'].includes(scope)) return;
+    if (!['library','play'].includes(scope)) return;
     state[`${scope}Offset`]=Math.max(0,state[`${scope}Offset`]+Number(target.dataset.direction)*(scope==='library'?48:60));
     try {await renderPage();window.scrollTo({top:0,behavior:'instant'});}catch(error){notify(error.message,true);}
     return;
   }
-  if (target.dataset.guideView) {const opening=target.dataset.guideView==='open';if(opening){state.guideChannelIds=state.items.map(item=>Number(item.id)).filter(id=>Number.isSafeInteger(id)&&id>0);state.guideDay=0;state.guideSlot=Math.floor(new Date().getHours()/6)*6;}else state.guideChannelIds=[];state.guideView=opening;state.guideStandalone=false;state.guideOffset=0;state.guideRequest++;return renderPage();}
-  if (target.dataset.guideCountry !== undefined) { state.guideCountry=target.dataset.guideCountry;state.guideOffset=0;return renderPage(); }
   if (target.dataset.guideSlot !== undefined) {state.guideSlot=Number(target.dataset.guideSlot);return renderPage();}
   if (target.dataset.guideDay !== undefined) {state.guideDay=Math.max(0,Math.min(6,state.guideDay+Number(target.dataset.guideDay)));return renderPage();}
   if (target.hasAttribute('data-guide-now')) {state.guideDay=0;state.guideSlot=Math.floor(new Date().getHours()/6)*6;return renderPage();}
@@ -1292,7 +1269,7 @@ page.addEventListener('click', async event => {
     }
     return;
   }
-  if (target.dataset.country) { state.liveCountry=target.dataset.country; state.liveGroup='all';state.liveOffset=0; return renderPage(); }
+  if (target.dataset.country) { state.liveCountry=target.dataset.country; state.liveGroup='all';state.guideOffset=0; return renderPage(); }
   if (target.dataset.guidePreset) {
     const country=target.dataset.guidePreset;
     const form=$('#guide-form');
@@ -1368,7 +1345,7 @@ page.addEventListener('click', async event => {
   if (target.hasAttribute('data-guide-close')) {const guide=$('#guide-panel');if(guide){guide.hidden=true;guide.innerHTML='';}return;}
   if (target.dataset.kind) { state.kind = target.dataset.kind; if(!['all','film','series'].includes(state.kind)) state.libraryGenre='';state.libraryOffset=0; return renderPage(); }
   if (target.dataset.libraryGenre !== undefined) {state.libraryGenre=target.dataset.libraryGenre;state.libraryOffset=0;return renderPage();}
-  if (target.dataset.group) { state.liveGroup = target.dataset.group;state.liveOffset=0; return renderPage(); }
+  if (target.dataset.group) { state.liveGroup = target.dataset.group;state.guideOffset=0; return renderPage(); }
   if (target.dataset.settings) { state.settingsTab = target.dataset.settings; return renderPage(); }
   if (target.id === 'check-update') {
     target.disabled=true;target.textContent='Checking GitHub…';
@@ -1631,7 +1608,6 @@ function tvBack(inPlayer) {
   if (state.seriesDetail && $('[data-series-back]')) return $('[data-series-back]').click();
   if(state.page==='library' && state.collectionId) {state.collectionId=0;state.collectionName='';state.collectionOverview=true;state.libraryOffset=0;void renderPage().catch(error=>notify(error.message,true));return;}
   if(state.page==='library' && state.collectionOverview) {state.collectionOverview=false;void renderPage().catch(error=>notify(error.message,true));return;}
-  if (state.guideView && !state.guideStandalone) {state.guideView=false;state.guideRequest++;void renderPage().catch(error=>notify(error.message,true));return;}
   const guide=$('#guide-panel');
   if (guide && !guide.hidden) {guide.hidden=true;guide.innerHTML='';return;}
   if (pageHistory.length) return navigate(pageHistory.pop(), false);

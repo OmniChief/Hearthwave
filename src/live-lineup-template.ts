@@ -1,11 +1,11 @@
 /**
  * One-time snapshot of the UK Sky channel template.
  * Source: https://github.com/3DSTB/epg/blob/master/uk-sky.com.channels.xml
- * Keep source order intact. XMLTV programme feeds enrich these entries; they do not order them.
+ * BBC Two Eng is deliberately promoted ahead of BBC One Lon by the household. XMLTV programme feeds enrich entries; they do not order them.
  */
 export const ukSkyLineup = [
-  { siteId: "2002", xmltvId: "BBC One Lon", name: "BBC One Lon" },
   { siteId: "2006", xmltvId: "BBC Two Eng", name: "BBC Two Eng" },
+  { siteId: "2002", xmltvId: "BBC One Lon", name: "BBC One Lon" },
   { siteId: "6000", xmltvId: "ITV", name: "ITV" },
   { siteId: "1621", xmltvId: "Channel 4", name: "Channel 4" },
   { siteId: "1801", xmltvId: "Channel 5", name: "Channel 5" },

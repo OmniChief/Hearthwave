@@ -1335,15 +1335,11 @@ export function storedGuide(titleId:number,limit=12,windowStart?:number,windowEn
   return {programmes:[],source:fallback?.source||'',icon:fallback?.icon||''};
 }
 
-export function guideGrid(country:string,limit=40,query='',offset=0,windowStart?:number,windowEnd?:number,channelIds?:number[]):{items:unknown[];total:number} {
-  const search='%'+query.replace(/[\\%_]/g,'\\$&')+'%';
-  const filter="t.kind='channel' AND (?='' OR t.channel_country=?) AND t.title LIKE ? ESCAPE '\\' AND EXISTS(SELECT 1 FROM variants v WHERE v.title_id=t.id AND v.series_parent_id IS NULL)"+(channelIds===undefined?'':channelIds.length?' AND t.id IN ('+channelIds.map(()=>'?').join(',')+')':' AND 0');
-  const params=[country,country,search,...(channelIds??[])];
-  const total=Number(db.prepare('SELECT COUNT(*) AS total FROM titles t WHERE '+filter).get(...params)?.total||0);
-  const defaultOrdering=ukSkyLineupPositionSql()+',';
-  const ordering=channelIds?.length ? 'CASE t.id '+channelIds.map((id,index)=>'WHEN '+id+' THEN '+index).join(' ')+' ELSE '+channelIds.length+' END,' : defaultOrdering;
-  const rows=db.prepare("SELECT t.id,t.kind,t.title,t.artwork,t.channel_country,(SELECT COUNT(*) FROM variants v WHERE v.title_id=t.id AND v.series_parent_id IS NULL) AS source_count FROM titles t WHERE "+filter+" ORDER BY "+ordering+"CASE t.channel_country WHEN 'GB' THEN 0 WHEN 'US' THEN 1 ELSE 2 END, CASE WHEN "+activeEpg+" THEN 0 ELSE 1 END,t.title COLLATE NOCASE,t.id LIMIT ? OFFSET ?").all(...params,limit,offset) as Array<{id:number;title:string;artwork:string;channel_country:string;source_count:number}>;
-  return {items:rows.map(row=>{const guide=storedGuide(row.id,48,windowStart,windowEnd);return {...row,artwork:row.artwork||guide.icon,guide};}),total};
+export function guideGrid(country:string,limit=40,query='',offset=0,windowStart?:number,windowEnd?:number,userId=0,view:'all'|'favourites'='all',genre=''):{items:unknown[];total:number;genres:Array<{name:string;count:number}>} {
+  const rows=listTitles('channel',userId,query,view,'title',limit,offset,country,genre) as Array<{id:number;artwork:string;[key:string]:unknown}>;
+  const total=countTitles('channel',userId,query,view,country,genre);
+  const genres=channelGenreCounts(country,query,userId,view);
+  return {items:rows.map(row=>{const guide=storedGuide(row.id,48,windowStart,windowEnd);return {...row,artwork:row.artwork||guide.icon,guide};}),total,genres};
 }
 export function dashboardStats():{items:number;channels:number;sources:number}{
   const counts=db.prepare("SELECT SUM(CASE WHEN kind NOT IN ('channel','game') THEN 1 ELSE 0 END) AS items,SUM(CASE WHEN kind='channel' THEN 1 ELSE 0 END) AS channels FROM titles t WHERE kind<>'game' AND EXISTS(SELECT 1 FROM variants v WHERE v.title_id=t.id)").get();
