@@ -43,6 +43,23 @@ const ukSkyProviderNameAliases:Record<string,string[]>={
   'BBC Two Wales':['BBC Two Wales.uk'],
   'BBC Two NI':['BBC Two Northern Ireland','BBC Two Northern Ireland.uk'],
 };
+const ukSkySiteByNameKey = new Map<string,string>();
+const ukSkyNameKeysBySite = new Map<string,string[]>();
+for (const channel of ukSkyLineup) {
+  const names=[channel.name,...(ukSkyProviderNameAliases[channel.name]||[])];
+  const keys=[...new Set(names.map(name=>channelKey(name)))];
+  ukSkyNameKeysBySite.set(channel.siteId,keys);
+  for (const key of keys) {
+    const current=ukSkySiteByNameKey.get(key);
+    if (current && current!==channel.siteId) ukSkySiteByNameKey.delete(key);
+    else if (!current) ukSkySiteByNameKey.set(key,channel.siteId);
+  }
+}
+function lineupSiteIdForTitle(title:string,country:string):string {
+  if (country && country!=='GB') return '';
+  return ukSkySiteByNameKey.get(channelKey(title))||'';
+}
+
 
 const packageRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const dataDir = process.env.HEARTHWAVE_DATA_DIR || join(packageRoot, 'data');
@@ -593,12 +610,16 @@ export function importBatch(sourceId: number, items: ImportItem[], generation: s
     for (const item of items) {
       // Ignore playlist section headings such as '### UK GENERAL ###'; they are not channels.
       if (item.kind === 'channel' && isChannelSectionMarker(item.title)) continue;
-      const key = canonicalKey(item);
       const name = item.kind === 'channel' ? displayChannelTitle(item.title) : ['film','series'].includes(item.kind) ? displayLibraryTitle(item.title) : cleanTitle(item.title).replace(/^(?:UK|US|USA|EN)\s*[-:|]\s*/i, '').replace(/\s+(?:UHD|FHD|4K|HD|SD|1080P)$/i, '').trim();
       const identity = item.kind === 'channel' ? channelKey(item.title) : '';
       const country = item.kind === 'channel' ? channelCountry(item.title,item.group,item.region) : '';
+      const lineupSiteId = item.kind === 'channel' ? lineupSiteIdForTitle(item.title,country) : '';
+      // Use the Sky site_id as a lineup identity; provider IDs stay source-specific and
+      // XMLTV IDs remain guide metadata. Region-specific Sky IDs stay separate.
+      const key = lineupSiteId ? `channel:gb:sky:${lineupSiteId}` : canonicalKey(item);
       const genre = item.kind === 'channel' ? channelGenre(item.title,item.group||'') : 'Other';
-      const existing = item.kind === 'channel' ? channelCandidates.all(identity) as Array<{id:number;channel_country:string}> : [];
+      const identityKeys = lineupSiteId ? (ukSkyNameKeysBySite.get(lineupSiteId)||[identity]) : [identity];
+      const existing = item.kind === 'channel' ? (identityKeys.length===1 ? channelCandidates.all(identityKeys[0]) : db.prepare(`SELECT id,channel_country FROM titles WHERE kind='channel' AND canonical_key NOT LIKE 'channel:epg-station:%' AND channel_key IN (${identityKeys.map(()=>'?').join(',')}) LIMIT 500`).all(...identityKeys)) as Array<{id:number;channel_country:string}> : [];
       const knownCountries=[...new Set(existing.map(row=>row.channel_country).filter(Boolean))];
       // An unlabelled provider stream may join a uniquely identified channel across
       // sources. If the same name exists in multiple countries, keep it ambiguous.
