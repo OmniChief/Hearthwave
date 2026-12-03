@@ -641,7 +641,7 @@ export function importBatch(sourceId: number, items: ImportItem[], generation: s
       const identity = item.kind === 'channel' ? channelKey(item.title) : '';
       const country = item.kind === 'channel' ? channelCountry(item.title,item.group,item.region) : '';
       const nameSiteId = item.kind === 'channel' ? lineupSiteIdForTitle(item.title,country) : '';
-      const skyOneCinemaSource = nameSiteId===skyOneSiteId && /\\b(?:MOVIES?|CINEMA|FILMS?)\\b/i.test(item.group||'');
+      const skyOneCinemaSource = nameSiteId===skyOneSiteId && /\b(?:MOVIES?|CINEMA|FILMS?)\b/i.test(item.group||'');
       const lineupSiteId = skyOneCinemaSource ? '' : nameSiteId;
       // Use the Sky site_id as a lineup identity; provider IDs stay source-specific and
       // XMLTV IDs remain guide metadata. Region-specific Sky IDs stay separate.
