@@ -139,7 +139,7 @@ function frame(res:ServerResponse,user:User|null,section:string,heading:string,c
   const back=navigation?backDestination(navigation):'';
   const search=user?'<form class="global-search" action="/tv" method="get">'+hidden('screen','browse')+hidden('kind','all')+'<input type="text" name="q" maxlength="120" aria-label="Search your entertainment"><input class="commit" type="submit" value="Search"></form>':'';
   const backButton=back?'<a id="lounge-back" class="chip backbutton" href="'+esc(back)+'">&#8592; Back</a>':'';
-  let html='<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN"><html lang="en"><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+esc(heading)+' | Hearthwave</title><link rel="stylesheet" type="text/css" href="/lounge.css?v=0344"><script type="text/javascript" src="/lounge-keys.js?v=0365" defer="defer"></script></head><body><div id="screen"><div id="mast"><a class="wordmark" href="/tv"><span class="emblem">&#9672;</span> hearthwave<span class="accent">.</span></a>'+search+'<span class="edition">YOUR ENTERTAINMENT &nbsp; / &nbsp; TV</span></div><table class="shell" cellpadding="0" cellspacing="0"><tr>'+rail+'<td id="stage" valign="top"><div class="heading"><h1>'+esc(heading)+'</h1><!--LOUNGE_BACK--></div>'+content+'</td></tr></table><div class="footer">Move with arrows &nbsp; &middot; &nbsp; OK to select &nbsp; &middot; &nbsp; Back to return <span>'+href('/?modern=1','Desktop interface','plain')+'</span></div></div></body></html>';
+  let html='<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN"><html lang="en"><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+esc(heading)+' | Hearthwave</title><link rel="stylesheet" type="text/css" href="/lounge.css?v=0344"><script type="text/javascript" src="/lounge-keys.js?v=0367" defer="defer"></script></head><body><div id="screen"><div id="mast"><a class="wordmark" href="/tv"><span class="emblem">&#9672;</span> hearthwave<span class="accent">.</span></a>'+search+'<span class="edition">YOUR ENTERTAINMENT &nbsp; / &nbsp; TV</span></div><table class="shell" cellpadding="0" cellspacing="0"><tr>'+rail+'<td id="stage" valign="top"><div class="heading"><h1>'+esc(heading)+'</h1><!--LOUNGE_BACK--></div>'+content+'</td></tr></table><div class="footer">Move with arrows &nbsp; &middot; &nbsp; OK to select &nbsp; &middot; &nbsp; Back to return <span>'+href('/?modern=1','Desktop interface','plain')+'</span></div></div></body></html>';
   if(navigation)html=decorateNavigation(html,navigation);
   respond(res,status,html.replace('<!--LOUNGE_BACK-->',backButton));
 }
@@ -317,14 +317,15 @@ export async function loungeRequest(req:IncomingMessage,res:ServerResponse,url:U
       if(item?.kind!=='channel'||f.get('csrf')!==csrf){return sendChannelSwitch(res,400,['Invalid channel request.']);}
       const options=playable(item,user.id),requestedVariant=idOf(f.get('variant')),choice=requestedVariant?options.find(v=>v.id===requestedVariant):options[0];
       if(!choice)return sendChannelSwitch(res,404,['This channel has no playable connection.']);
-      const tried=String(f.get('tried')||'').split(',').map(idOf).filter(Boolean);if(!tried.includes(choice.id))tried.push(choice.id);
-      const alternative=options.find(v=>!tried.includes(v.id));
+      const tried=String(f.get('tried')||'').split(',').map(idOf).filter(Boolean).slice(0,20);if(!tried.includes(choice.id))tried.push(choice.id);
+      const alternative=tried.length<20?options.find(v=>!tried.includes(v.id)):undefined;
+      const failSource=(status:number,message:string)=>{recordTvChannelSourceResult(id,choice.id,false);return sendChannelSwitch(res,status,[message,String(choice.id),String(alternative?.id||''),tried.join(',')]);};
       let address=choice.source_type==='folder'?'/api/media/'+choice.id+'/file':choice.url;
       if(choice.source_type==='stalker'&&address.startsWith('stalker:')){
-        const source=getSource(choice.source_id);if(!source)return sendChannelSwitch(res,404,['This connection is no longer available.']);
-        try{address=await resolveProviderStream(source,choice.url);}catch{return sendChannelSwitch(res,502,['This connection could not start playback.']);}
+        const source=getSource(choice.source_id);if(!source)return failSource(404,'This connection is no longer available.');
+        try{address=await resolveProviderStream(source,choice.url);}catch{return failSource(502,'This connection could not start playback.');}
       }
-      if(choice.source_type!=='folder'&&!imageUrl(address))return sendChannelSwitch(res,400,['The channel connection is not a supported media address.']);
+      if(choice.source_type!=='folder'&&!imageUrl(address))return failSource(400,'The channel connection is not a supported media address.');
       const neighbours=channelNeighbours(user.id,id,back),guide=channelNowNext(id),format=(row:{title:string;start:string}|null)=>row?[row.title,row.start]:['',''];
       return sendChannelSwitch(res,200,[String(id),item.title,address,String(neighbours.previous),String(neighbours.next),...format(guide.now),...format(guide.next),choice.source_name,choice.quality_tier,String(choice.id),String(alternative?.id||''),itemUrl(item,back),imageUrl(item.artwork)||'']);
     }
