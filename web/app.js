@@ -1423,7 +1423,7 @@ page.addEventListener('click', async event => {
         const result=await api(`/api/catalogue?kind=channel&view=all&limit=250&offset=${offset}`);
         const items=Array.isArray(result.items)?result.items:[];
         total=Number(result.total)||0;
-        channels.push(...items.filter(item=>String(item.title||'').trim()).map(item=>({name:String(item.title).trim(),channelId:`hearthwave-${item.id}`})));
+        channels.push(...items.filter(item=>String(item.title||'').trim()).map(item=>({name:[...String(item.title).trim()].slice(0,255).join(''),channelId:`hearthwave-${item.id}`})));
         if(!items.length) break;
         offset+=items.length;
       }
