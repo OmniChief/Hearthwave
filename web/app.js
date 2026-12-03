@@ -1428,7 +1428,7 @@ page.addEventListener('click', async event => {
         offset+=items.length;
       }
       if(!names.length) throw new Error('There are no channels to export yet.');
-      const csv=['Channel name',...names].map(name=>'"'+name.replaceAll('"','""')+'"').join('\r\n')+'\r\n';
+      const csv=['name',...names].map(name=>'"'+name.replaceAll('"','""')+'"').join('\r\n')+'\r\n';
       const file=new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'});
       const url=URL.createObjectURL(file);
       const link=document.createElement('a');
