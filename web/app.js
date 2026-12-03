@@ -596,7 +596,7 @@ async function renderSettings() {
       <div class="info-banner"><strong>Keep this archive private.</strong> It contains the SQLite database and its encryption key, which together expose account data and saved provider credentials. Store it somewhere secure. Local media files and external folders are not included.</div>
       <button id="download-backup" class="button button-primary" ${status.backupBusy ? 'disabled' : ''}>${status.backupBusy ? 'Backup in progress…' : 'Download backup (.tar.gz)'}</button>
       <p class="field-note">A temporary, consistent SQLite snapshot is created on the NAS, streamed to your browser and removed afterwards. No cloud upload or scheduler is involved. Restoring is an offline, administrator-managed operation.</p></section>
-      <section class="surface"><h2>Export channel names</h2><p>Download the complete Live channel list as a CSV file, one channel per row, in Hearthwave lineup order. Merged channels appear once; provider extras follow the supplied lineup.</p>
+      <section class="surface"><h2>Export channel names</h2><p>Download the complete Live channel list as a CSV file with a unique channel ID for each row, in Hearthwave lineup order. Merged channels appear once; provider extras follow the supplied lineup.</p>
       <button id="download-channel-names" class="button button-quiet">Download channel names (.csv)</button></section>
       ${updaterPanel(updater)}
       ${maintenancePanel(activity,false)}`;
@@ -1417,25 +1417,26 @@ page.addEventListener('click', async event => {
     target.disabled = true;
     target.textContent = 'Preparing channel list…';
     try {
-      const names=[];
+      const channels=[];
       let offset=0,total=Infinity;
       while(offset<total) {
         const result=await api(`/api/catalogue?kind=channel&view=all&limit=250&offset=${offset}`);
         const items=Array.isArray(result.items)?result.items:[];
         total=Number(result.total)||0;
-        names.push(...items.map(item=>String(item.title||'').trim()).filter(Boolean));
+        channels.push(...items.filter(item=>String(item.title||'').trim()).map(item=>({name:String(item.title).trim(),channelId:`hearthwave-${item.id}`})));
         if(!items.length) break;
         offset+=items.length;
       }
-      if(!names.length) throw new Error('There are no channels to export yet.');
-      const csv=['name',...names].map(name=>'"'+name.replaceAll('"','""')+'"').join('\r\n')+'\r\n';
+      if(!channels.length) throw new Error('There are no channels to export yet.');
+      const csv=[['name','channel_id'],...channels.map(channel=>[channel.name,channel.channelId])]
+        .map(row=>row.map(value=>'"'+String(value).replaceAll('"','""')+'"').join(',')).join('\r\n')+'\r\n';
       const file=new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'});
       const url=URL.createObjectURL(file);
       const link=document.createElement('a');
       link.href=url;link.download='hearthwave-channel-names.csv';
       document.body.append(link);link.click();link.remove();
       setTimeout(()=>URL.revokeObjectURL(url),60000);
-      notify(`${names.length} channel names ready for download.`);
+      notify(`${channels.length} channel names ready for download.`);
     } catch(error) { notify(error.message,true); }
     finally { target.disabled=false;target.textContent='Download channel names (.csv)'; }
     return;
