@@ -234,6 +234,23 @@
     if (channelOverlayTimer !== null) { window.clearTimeout(channelOverlayTimer); }
     channelOverlayTimer = window.setTimeout(function () { overlay.style.display = 'none'; channelOverlayTimer = null; }, 5000);
   }
+  function initialOverlayValue(overlay, name) {
+    return overlay ? overlay.getAttribute('data-initial-' + name) || '' : '';
+  }
+  function showInitialChannelOverlay() {
+    var overlay = document.getElementById('channel-now-next'), fields = [];
+    if (!overlay || !player || player.getAttribute('data-overlay-initial') !== 'yes') { return; }
+    player.setAttribute('data-overlay-initial', 'no');
+    fields[1] = initialOverlayValue(overlay, 'name');
+    fields[5] = initialOverlayValue(overlay, 'now');
+    fields[6] = initialOverlayValue(overlay, 'now-start');
+    fields[7] = initialOverlayValue(overlay, 'now-end');
+    fields[8] = initialOverlayValue(overlay, 'next');
+    fields[9] = initialOverlayValue(overlay, 'next-start');
+    fields[10] = initialOverlayValue(overlay, 'next-end');
+    fields[16] = initialOverlayValue(overlay, 'logo');
+    showChannelOverlay(fields);
+  }
   function setChannelStep(name, id) {
     var forms = document.getElementsByTagName('form'), i, inputs, j, enabled = Number(id) > 0;
     for (i = 0; i < forms.length; i++) {
@@ -381,6 +398,7 @@
         channelSuccessSent = false;
         channelFailureSent = false;
         try {
+          player.setAttribute('data-overlay-initial', 'no');
           player.src = fields[2];
           player.setAttribute('data-item', fields[0]);
           player.setAttribute('data-variant', fields[13]);
@@ -477,6 +495,7 @@
   }
   function fullMedia() {
     if (!player) { return; }
+    showInitialChannelOverlay();
     var container = player.parentNode, fn = container && (container.requestFullscreen || container.webkitRequestFullscreen || container.mozRequestFullScreen || container.msRequestFullscreen);
     if (container && (' ' + container.className + ' ').indexOf(' tv-fullscreen-fallback ') >= 0) { setFullscreenFallback(container, false); return; }
     try { if (fn) { fn.call(container); } else if (container) { setFullscreenFallback(container, true); } } catch (err) { if (container) { setFullscreenFallback(container, true); } }
@@ -575,7 +594,7 @@
       bind(player, 'timeupdate', function () { storePosition(false); });
       bind(player, 'pause', function () { storePosition(true); });
       bind(player, 'play', armChannelStartTimer);
-      bind(player, 'playing', function () { clearChannelStartTimer(); if (channelRetryTargetId === player.getAttribute('data-item')) { cancelChannelRetry(); } reportTvSource('success'); });
+      bind(player, 'playing', function () { clearChannelStartTimer(); if (player.getAttribute('data-overlay-initial') === 'yes') { showInitialChannelOverlay(); } if (channelRetryTargetId === player.getAttribute('data-item')) { cancelChannelRetry(); } reportTvSource('success'); });
       bind(player, 'ended', function () {
         storePosition(true);
         var note = document.getElementById('media-message');
@@ -593,6 +612,7 @@
       });
       bind(player, 'pause', clearChannelStartTimer);
       armChannelStartTimer();
+      if (player.getAttribute('data-overlay-initial') === 'yes' && player.readyState >= 3 && !player.paused) { showInitialChannelOverlay(); }
       if (player.getAttribute('data-kind') === 'channel' && player.readyState >= 3 && !player.paused) { reportTvSource('success'); }
       else if (player.getAttribute('data-kind') === 'channel' && player.error) { reportTvSource('failure'); }
     }
