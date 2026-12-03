@@ -36,6 +36,9 @@ const hidden=(key:string,value:unknown)=>'<input type="hidden" name="'+esc(key)+
 function post(token:string,operation:string,fields:Record<string,string|number>,label:string,cls='smallform'){
   return '<form class="'+esc(cls)+'" action="/tv/submit" method="post">'+hidden('csrf',token)+hidden('op',operation)+Object.entries(fields).map(([k,v])=>hidden(k,v)).join('')+'<input class="commit" type="submit" value="'+esc(label)+'"></form>';
 }
+function channelStepForm(token:string,targetId:number,currentId:number,back:string,label:string,cls:string){
+  return '<form class="smallform '+cls+'" action="/tv/submit" method="post"'+(targetId?'':' style="display:none"')+'>'+hidden('csrf',token)+hidden('op','watch')+hidden('id',targetId||currentId)+hidden('back',back)+'<input class="commit" type="submit" value="'+esc(label)+'"></form>';
+}
 function select(name:string,entries:Array<[string,string]>,selected:string){
   return '<select name="'+esc(name)+'">'+entries.map(([value,label])=>'<option value="'+esc(value)+'"'+(value===selected?' selected="selected"':'')+'>'+esc(label)+'</option>').join('')+'</select>';
 }
@@ -136,7 +139,7 @@ function frame(res:ServerResponse,user:User|null,section:string,heading:string,c
   const back=navigation?backDestination(navigation):'';
   const search=user?'<form class="global-search" action="/tv" method="get">'+hidden('screen','browse')+hidden('kind','all')+'<input type="text" name="q" maxlength="120" aria-label="Search your entertainment"><input class="commit" type="submit" value="Search"></form>':'';
   const backButton=back?'<a id="lounge-back" class="chip backbutton" href="'+esc(back)+'">&#8592; Back</a>':'';
-  let html='<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN"><html lang="en"><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+esc(heading)+' | Hearthwave</title><link rel="stylesheet" type="text/css" href="/lounge.css?v=0342"><script type="text/javascript" src="/lounge-keys.js?v=0360" defer="defer"></script></head><body><div id="screen"><div id="mast"><a class="wordmark" href="/tv"><span class="emblem">&#9672;</span> hearthwave<span class="accent">.</span></a>'+search+'<span class="edition">YOUR ENTERTAINMENT &nbsp; / &nbsp; TV</span></div><table class="shell" cellpadding="0" cellspacing="0"><tr>'+rail+'<td id="stage" valign="top"><div class="heading"><h1>'+esc(heading)+'</h1><!--LOUNGE_BACK--></div>'+content+'</td></tr></table><div class="footer">Move with arrows &nbsp; &middot; &nbsp; OK to select &nbsp; &middot; &nbsp; Back to return <span>'+href('/?modern=1','Desktop interface','plain')+'</span></div></div></body></html>';
+  let html='<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN"><html lang="en"><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+esc(heading)+' | Hearthwave</title><link rel="stylesheet" type="text/css" href="/lounge.css?v=0343"><script type="text/javascript" src="/lounge-keys.js?v=0361" defer="defer"></script></head><body><div id="screen"><div id="mast"><a class="wordmark" href="/tv"><span class="emblem">&#9672;</span> hearthwave<span class="accent">.</span></a>'+search+'<span class="edition">YOUR ENTERTAINMENT &nbsp; / &nbsp; TV</span></div><table class="shell" cellpadding="0" cellspacing="0"><tr>'+rail+'<td id="stage" valign="top"><div class="heading"><h1>'+esc(heading)+'</h1><!--LOUNGE_BACK--></div>'+content+'</td></tr></table><div class="footer">Move with arrows &nbsp; &middot; &nbsp; OK to select &nbsp; &middot; &nbsp; Back to return <span>'+href('/?modern=1','Desktop interface','plain')+'</span></div></div></body></html>';
   if(navigation)html=decorateNavigation(html,navigation);
   respond(res,status,html.replace('<!--LOUNGE_BACK-->',backButton));
 }
@@ -195,6 +198,38 @@ function programmeList(schedule:{programmes:Array<{start:string;title:string;des
 function playable(item:Entry,uid:number){
   const pref=getUserPreferences(uid).qualityPreference,rank=pref==='sd'?3:pref==='hd'?2:pref==='fhd'?1:0;
   return listVariants(item.id).filter(v=>!/^(?:xtream|stalker)-series:/.test(v.url)).sort((a,b)=>(a.quality_rank<rank?a.quality_rank+5:a.quality_rank)-(b.quality_rank<rank?b.quality_rank+5:b.quality_rank));
+}
+function channelNeighbours(userId:number,currentId:number,back:string):{previous:number;next:number}{
+  let context:URL|undefined;
+  try{const candidate=new URL(back,'http://hearthwave.invalid');if(candidate.searchParams.get('kind')==='channel')context=candidate;}catch{}
+  const search=(context?.searchParams.get('q')||'').slice(0,120),regionRaw=context?.searchParams.get('region')||'',region=['GB','US','other'].includes(regionRaw)?regionRaw:'',genreRaw=context?.searchParams.get('genre')||'',genre=liveGenres.includes(genreRaw as typeof liveGenres[number])?genreRaw:'',view=context?.searchParams.get('view')==='favourites'?'favourites':'all';
+  let offset=0,previous=0,seekingNext=false;
+  while(offset<=1000000){
+    const page=listTitles('channel',userId,search,view,'title',250,offset,region,genre) as Entry[],rows=page.filter(row=>Number(row.source_count)>0);
+    if(seekingNext&&rows.length)return {previous,next:rows[0].id};
+    const at=rows.findIndex(row=>row.id===currentId);
+    if(at>=0){
+      previous=at>0?rows[at-1].id:previous;
+      if(at+1<rows.length)return {previous,next:rows[at+1].id};
+      seekingNext=true;
+    }else if(rows.length)previous=rows[rows.length-1].id;
+    if(page.length<250)break;
+    offset+=250;
+  }
+  return {previous,next:0};
+}
+function sendChannelSwitch(res:ServerResponse,status:number,values:string[]){
+  res.writeHead(status,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+  res.end(values.map(value=>encodeURIComponent(value||'')).join('\n'));
+}
+function channelNowNext(titleId:number):{now:{title:string;start:string}|null;next:{title:string;start:string}|null}{
+  const now=Date.now();let current:{title:string;start:string}|null=null,upcoming:{title:string;start:string}|null=null;
+  for(const programme of storedGuide(titleId,8).programmes){
+    const start=Date.parse(programme.start),end=Date.parse(programme.end);
+    if(start<=now&&end>now)current={title:programme.title,start:String(start)};
+    else if(start>now&&(!upcoming||start<Date.parse(upcoming.start)))upcoming={title:programme.title,start:String(start)};
+  }
+  return {now:current,next:upcoming};
 }
 export async function loungeRequest(req:IncomingMessage,res:ServerResponse,url:URL,s:Services):Promise<void>{
   const method=req.method||'GET',path=url.pathname;
@@ -269,6 +304,19 @@ export async function loungeRequest(req:IncomingMessage,res:ServerResponse,url:U
       if(!['film','episode','music'].includes(item.kind)||!f.has('seconds')||!Number.isFinite(seconds)||seconds<0||seconds>10000000){res.writeHead(400);res.end();return;}
       saveProgress(user.id,id,seconds);res.writeHead(204);res.end();return;
     }
+    if(op==='channel-switch'){
+      if(item?.kind!=='channel'||f.get('csrf')!==csrf){return sendChannelSwitch(res,400,['Invalid channel request.']);}
+      const choice=playable(item,user.id)[0];
+      if(!choice)return sendChannelSwitch(res,404,['This channel has no playable connection.']);
+      let address=choice.source_type==='folder'?'/api/media/'+choice.id+'/file':choice.url;
+      if(choice.source_type==='stalker'&&address.startsWith('stalker:')){
+        const source=getSource(choice.source_id);if(!source)return sendChannelSwitch(res,404,['This connection is no longer available.']);
+        try{address=await resolveProviderStream(source,choice.url);}catch{return sendChannelSwitch(res,502,['This connection could not start playback.']);}
+      }
+      if(choice.source_type!=='folder'&&!imageUrl(address))return sendChannelSwitch(res,400,['The channel connection is not a supported media address.']);
+      const neighbours=channelNeighbours(user.id,id,back),guide=channelNowNext(id),format=(row:{title:string;start:string}|null)=>row?[row.title,row.start]:['',''];
+      return sendChannelSwitch(res,200,[String(id),item.title,address,String(neighbours.previous),String(neighbours.next),...format(guide.now),...format(guide.next),choice.source_name,choice.quality_tier]);
+    }
     if(op==='watch'){
       const roomId=idOf(f.get('room'));let room:{titleId:number;own:boolean;position:number;playing:boolean}|undefined;
       if(roomId){try{room=(await s.call('GET','/api/community/rooms/'+roomId)).room;if(!room||room.titleId!==id)return error('This title is not in the watch room.',403);}catch{return error('Watch room unavailable.',404);}}
@@ -303,12 +351,12 @@ export async function loungeRequest(req:IncomingMessage,res:ServerResponse,url:U
       }
       if(item.kind==='channel'){
         const ref=navigation.trail.map(x=>new URL(x,'http://hearthwave.invalid')).reverse().find(u=>u.searchParams.get('kind')==='channel');
-        const q=(ref?.searchParams.get('q')||'').slice(0,120),r=ref?.searchParams.get('region')||'',g=ref?.searchParams.get('genre')||'',region=['GB','US','other'].includes(r)?r:'',genre=liveGenres.includes(g as typeof liveGenres[number])?g:'',view=ref?.searchParams.get('view')==='favourites'?'favourites':'all',page=pageNo(ref?.searchParams.get('page'));
-        const start=Math.max(0,(page-1)*12),channels=(listTitles('channel',user.id,q,view,'title',36,start,region,genre) as Entry[]).filter(v=>Number(v.source_count)>0),at=channels.findIndex(v=>v.id===id);
-        if(at>0)adjacent+=post(csrf,'watch',{id:channels[at-1].id,back},'Previous channel','prevchannel');
-        if(at>=0&&at+1<channels.length)adjacent+=post(csrf,'watch',{id:channels[at+1].id,back},'Next channel','nextchannel');
+        const neighbours=room?{previous:0,next:0}:channelNeighbours(user.id,id,ref?ref.pathname+ref.search:back);
+        adjacent+=channelStepForm(csrf,neighbours.previous,id,back,'Previous channel','prevchannel');
+        adjacent+=channelStepForm(csrf,neighbours.next,id,back,'Next channel','nextchannel');
       }
-      return render(sectionFor(item.kind),item.title,'<div class="toolbar">'+href(detail,'Back','chip return-target')+(room?href(query({screen:'room',id:roomId}),'Watch room'):'')+adjacent+'</div><div class="screenmedia">'+media+'</div><div class="toolbar player-toolbar"><input class="commit" type="button" id="media-toggle" value="Play / pause"><input class="commit" type="button" id="media-full" value="Full screen">'+fallback+'</div><div id="media-message" class="caption" data-autonext="'+autoNext+'">'+esc(choice.source_name)+' / '+esc(choice.quality_tier)+' &middot; Native television playback</div><div class="toolbar">'+href(address,'Open stream directly')+href(detail,'Other versions')+'</div>'+debugPanel);
+      const guideOverlay=item.kind==='channel'?'<div id="channel-now-next" class="channel-now-next" style="display:none"><div class="channel-now-next-name" id="channel-overlay-name"></div><div class="channel-now-next-row"><span>NOW</span><strong id="channel-overlay-now"></strong><time id="channel-overlay-now-time"></time></div><div class="channel-now-next-row"><span>NEXT</span><strong id="channel-overlay-next"></strong><time id="channel-overlay-next-time"></time></div></div>':'';
+      return render(sectionFor(item.kind),item.title,'<div class="toolbar">'+href(detail,'Back','chip return-target')+(room?href(query({screen:'room',id:roomId}),'Watch room'):'')+adjacent+'</div><div class="screenmedia">'+media+guideOverlay+'</div><div class="toolbar player-toolbar"><input class="commit" type="button" id="media-toggle" value="Play / pause"><input class="commit" type="button" id="media-full" value="Full screen">'+fallback+'</div><div id="media-message" class="caption" data-autonext="'+autoNext+'">'+esc(choice.source_name)+' / '+esc(choice.quality_tier)+' &middot; Native television playback</div><div class="toolbar">'+href(address,'Open stream directly')+href(detail,'Other versions')+'</div>'+debugPanel);
     }
     return error('Unknown action.');
   }

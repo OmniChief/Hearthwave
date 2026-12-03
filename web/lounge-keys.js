@@ -8,6 +8,7 @@
   var roomTimer = null, roomBusy = false, roomStopped = false;
   var backInFlight = false;
   var backDown = false;
+  var channelOverlayTimer = null, channelBusy = false;
   var oldSamsung = /maple|orsay|samsung.*smart-tv/i.test(navigator.userAgent || '') && !/tizen/i.test(navigator.userAgent || '');
   function bind(node, name, callback, capture) {
     if (node.addEventListener) { node.addEventListener(name, callback, !!capture); }
@@ -111,7 +112,7 @@
   }
   function isBack(ev) {
     var code = ev.keyCode || ev.which, name = String(ev.key || ev.keyIdentifier || '').toLowerCase(), editing = editControl(currentControl());
-    return code === 10009 || code === 461 || code === 166 || (oldSamsung && code === 88 && !editing) || code === 27 || (code === 8 && !editing) || name === 'browserback' || name === 'goback' || name === 'xf86back' || name === 'back' || name === 'escape';
+    return code === 10009 || code === 461 || (code === 166 && name !== 'channelup' && name !== 'channel_up' && name !== 'channel+') || (oldSamsung && code === 88 && !editing) || code === 27 || (code === 8 && !editing) || name === 'browserback' || name === 'goback' || name === 'xf86back' || name === 'back' || name === 'escape';
   }
   function handleBack(ev) {
     if (!isBack(ev)) { return true; }
@@ -179,14 +180,99 @@
     } catch (err) { roomBusy = false; }
   }
   function submitClass(name) {
-    var forms = document.getElementsByTagName('form'), i;
+    var forms = document.getElementsByTagName('form'), i, inputs, j, target = '', back = '';
     for (i = 0; i < forms.length; i++) {
       if ((' ' + forms[i].className + ' ').indexOf(' ' + name + ' ') >= 0) {
+        if ((name === 'nextchannel' || name === 'prevchannel') && player && player.getAttribute('data-room')) { return true; }
+        if ((name === 'nextchannel' || name === 'prevchannel') && player && player.getAttribute('data-kind') === 'channel' && !player.getAttribute('data-room')) {
+          inputs = forms[i].getElementsByTagName('input');
+          for (j = 0; j < inputs.length; j++) {
+            if (inputs[j].name === 'id') { target = inputs[j].value; }
+            else if (inputs[j].name === 'back') { back = inputs[j].value; }
+          }
+          if (target && target !== player.getAttribute('data-item')) { switchChannel(target, back); }
+          return true;
+        }
         storePosition(true);
         try { forms[i].submit(); return true; } catch (err) { return false; }
       }
     }
     return false;
+  }
+  function htmlText(value) {
+    return String(value || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function clockTime(value) {
+    var date = new Date(Number(value)), hours, minutes;
+    if (!value || !isFinite(date.getTime())) { return ''; }
+    hours = date.getHours(); minutes = date.getMinutes();
+    return (hours < 10 ? '0' : '') + hours + ':' + (minutes < 10 ? '0' : '') + minutes;
+  }
+  function showChannelOverlay(fields) {
+    var overlay = document.getElementById('channel-now-next'), name = document.getElementById('channel-overlay-name'), nowTitle = document.getElementById('channel-overlay-now'), nowTime = document.getElementById('channel-overlay-now-time'), nextTitle = document.getElementById('channel-overlay-next'), nextTime = document.getElementById('channel-overlay-next-time');
+    if (!overlay) { return; }
+    if (name) { name.innerHTML = htmlText(fields[1]); }
+    if (nowTitle) { nowTitle.innerHTML = htmlText(fields[5] || 'Programme information unavailable'); }
+    if (nowTime) { nowTime.innerHTML = clockTime(fields[6]); }
+    if (nextTitle) { nextTitle.innerHTML = htmlText(fields[7] || 'No upcoming programme information'); }
+    if (nextTime) { nextTime.innerHTML = clockTime(fields[8]); }
+    overlay.style.display = 'block';
+    if (channelOverlayTimer !== null) { window.clearTimeout(channelOverlayTimer); }
+    channelOverlayTimer = window.setTimeout(function () { overlay.style.display = 'none'; channelOverlayTimer = null; }, 5000);
+  }
+  function setChannelStep(name, id) {
+    var forms = document.getElementsByTagName('form'), i, inputs, j, enabled = Number(id) > 0;
+    for (i = 0; i < forms.length; i++) {
+      if ((' ' + forms[i].className + ' ').indexOf(' ' + name + ' ') >= 0) {
+        inputs = forms[i].getElementsByTagName('input');
+        for (j = 0; j < inputs.length; j++) { if (inputs[j].name === 'id') { inputs[j].value = enabled ? id : player.getAttribute('data-item'); } }
+        forms[i].style.display = enabled ? '' : 'none';
+      }
+    }
+  }
+  function switchChannel(target, back) {
+    var xhr, message, token, body;
+    if (channelBusy || !window.XMLHttpRequest || !player) { return; }
+    channelBusy = true;
+    token = player.getAttribute('data-token');
+    body = 'op=channel-switch&csrf=' + encodeURIComponent(token) + '&id=' + encodeURIComponent(target) + '&back=' + encodeURIComponent(back || '/tv');
+    try {
+      xhr = new XMLHttpRequest();
+      xhr.open('POST', '/tv/submit', true);
+      xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+      xhr.onreadystatechange = function () {
+        var raw, fields = [], i, messageNode, heading;
+        if (xhr.readyState !== 4) { return; }
+        channelBusy = false;
+        raw = String(xhr.responseText || '').split('\n');
+        for (i = 0; i < raw.length; i++) { try { fields[i] = decodeURIComponent(raw[i]); } catch (err) { fields[i] = ''; } }
+        if (xhr.status !== 200 || fields.length < 11) {
+          messageNode = document.getElementById('media-message');
+          if (messageNode) { messageNode.innerHTML = htmlText(fields[0] || 'Could not change channel.'); }
+          return;
+        }
+        try {
+          player.src = fields[2];
+          player.setAttribute('data-item', fields[0]);
+          player.setAttribute('data-offset', '0');
+          player.removeAttribute('data-autonext');
+          player.load();
+          if (player.play) { player.play(); }
+        } catch (err2) {}
+        heading = document.getElementById('stage');
+        if (heading) {
+          var title = heading.getElementsByTagName('h1');
+          if (title.length) { title[0].innerHTML = htmlText(fields[1]); }
+        }
+        document.title = fields[1] + ' | Hearthwave';
+        message = document.getElementById('media-message');
+        if (message) { message.innerHTML = htmlText(fields[9] + ' / ' + fields[10] + ' · Native television playback'); }
+        setChannelStep('prevchannel', fields[3]);
+        setChannelStep('nextchannel', fields[4]);
+        showChannelOverlay(fields);
+      };
+      xhr.send(body);
+    } catch (err3) { channelBusy = false; }
   }
   function toggleMedia() {
     if (!player || !player.play || (player.getAttribute('data-room') && player.getAttribute('data-host') !== 'yes')) { return; }
@@ -194,11 +280,12 @@
   }
   function fullMedia() {
     if (!player) { return; }
-    var fn = player.requestFullscreen || player.webkitRequestFullscreen || player.webkitEnterFullscreen || player.mozRequestFullScreen || player.msRequestFullscreen;
-    try { if (fn) { fn.call(player); } } catch (err) {}
+    var container = player.parentNode, fn = container && (container.requestFullscreen || container.webkitRequestFullscreen || container.mozRequestFullScreen || container.msRequestFullscreen);
+    if (!fn) { fn = player.requestFullscreen || player.webkitRequestFullscreen || player.webkitEnterFullscreen || player.mozRequestFullScreen || player.msRequestFullscreen; container = player; }
+    try { if (fn) { fn.call(container); } } catch (err) {}
   }
   function keydown(event) {
-    var ev = event || window.event, code = ev.keyCode || ev.which, node = currentControl(), tag = node ? String(node.tagName).toLowerCase() : '', typing = tag === 'input' && (node.type === 'text' || node.type === 'password'), choosing = tag === 'select';
+    var ev = event || window.event, code = ev.keyCode || ev.which, name = String(ev.key || ev.keyIdentifier || '').toLowerCase(), node = currentControl(), tag = node ? String(node.tagName).toLowerCase() : '', typing = tag === 'input' && (node.type === 'text' || node.type === 'password'), choosing = tag === 'select', channelUp, channelDown;
     if (tag === 'textarea') { typing = true; }
     if (isBack(ev)) { return handleBack(ev); }
     if (oldSamsung) {
@@ -209,12 +296,14 @@
       else if (code === 29443) { code = 13; }
     }
     if (typing || choosing) { return true; }
+    channelUp = code === 427 || code === 166 || code === 33 || name === 'channelup' || name === 'channel_up' || name === 'channel+' || name === 'ch+';
+    channelDown = code === 428 || code === 167 || code === 34 || name === 'channeldown' || name === 'channel_down' || name === 'channel-' || name === 'ch-';
+    if (player && player.getAttribute('data-kind') === 'channel' && (channelUp || channelDown)) {
+      if (submitClass(channelUp ? 'nextchannel' : 'prevchannel')) { return stop(ev); }
+    }
     if (code >= 37 && code <= 40) { direction(code); return stop(ev); }
     if (code === 13 && node && tag === 'a') { window.location.href = node.href; return stop(ev); }
     if (code === 13 && node && tag === 'input' && (node.type === 'submit' || node.type === 'button') && node.click) { node.click(); return stop(ev); }
-    if (player && (code === 427 || code === 428 || code === 33 || code === 34)) {
-      if (submitClass(code === 427 || code === 33 ? 'nextchannel' : 'prevchannel')) { return stop(ev); }
-    }
     if (player && player.play && (code === 415 || code === 19 || code === 10252)) {
       if (player.getAttribute('data-room') && player.getAttribute('data-host') !== 'yes') { return stop(ev); }
       try { if (code === 19 || (code === 10252 && !player.paused)) { player.pause(); } else { player.play(); } } catch (err2) {}
@@ -261,9 +350,9 @@
         var note = document.getElementById('media-message');
         if (!autoNextStarted && note && note.getAttribute('data-autonext') === 'yes') { autoNextStarted = true; submitClass('nextform'); }
       });
-      var toggle = document.getElementById('media-toggle'), full = document.getElementById('media-full');
+      var toggle = document.getElementById('media-toggle'), full = document.getElementById('media-full'), screen = player.parentNode;
       if (toggle) { if (player.getAttribute('data-room') && player.getAttribute('data-host') !== 'yes') { toggle.style.display = 'none'; } else { bind(toggle, 'click', toggleMedia); } }
-      if (full) { if (player.requestFullscreen || player.webkitRequestFullscreen || player.webkitEnterFullscreen || player.mozRequestFullScreen || player.msRequestFullscreen) { bind(full, 'click', fullMedia); } else { full.style.display = 'none'; } }
+      if (full) { if ((screen && (screen.requestFullscreen || screen.webkitRequestFullscreen || screen.mozRequestFullScreen || screen.msRequestFullscreen)) || player.requestFullscreen || player.webkitRequestFullscreen || player.webkitEnterFullscreen || player.mozRequestFullScreen || player.msRequestFullscreen) { bind(full, 'click', fullMedia); } else { full.style.display = 'none'; } }
       bind(player, 'error', function () {
         var message = document.getElementById('media-message');
         if (message) { message.innerHTML = 'This television cannot play this source. Use Try next source or choose another version.'; }
