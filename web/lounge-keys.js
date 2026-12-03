@@ -210,9 +210,10 @@
     return (hours < 10 ? '0' : '') + hours + ':' + (minutes < 10 ? '0' : '') + minutes;
   }
   function showChannelOverlay(fields) {
-    var overlay = document.getElementById('channel-now-next'), name = document.getElementById('channel-overlay-name'), nowTitle = document.getElementById('channel-overlay-now'), nowTime = document.getElementById('channel-overlay-now-time'), nextTitle = document.getElementById('channel-overlay-next'), nextTime = document.getElementById('channel-overlay-next-time');
+    var overlay = document.getElementById('channel-now-next'), name = document.getElementById('channel-overlay-name'), logo = document.getElementById('channel-overlay-logo'), nowTitle = document.getElementById('channel-overlay-now'), nowTime = document.getElementById('channel-overlay-now-time'), nextTitle = document.getElementById('channel-overlay-next'), nextTime = document.getElementById('channel-overlay-next-time');
     if (!overlay) { return; }
     if (name) { name.innerHTML = htmlText(fields[1]); }
+    if (logo) { if (fields[14]) { logo.src = fields[14]; logo.alt = fields[1] + ' logo'; logo.style.display = 'inline-block'; } else { logo.style.display = 'none'; } }
     if (nowTitle) { nowTitle.innerHTML = htmlText(fields[5] || 'Programme information unavailable'); }
     if (nowTime) { nowTime.innerHTML = clockTime(fields[6]); }
     if (nextTitle) { nextTitle.innerHTML = htmlText(fields[7] || 'No upcoming programme information'); }
@@ -231,6 +232,29 @@
       }
     }
   }
+  function setFallback(id, back, variant, tried) {
+    var forms = document.getElementsByTagName('form'), i, inputs, j;
+    for (i = 0; i < forms.length; i++) {
+      if ((' ' + forms[i].className + ' ').indexOf(' fallbackform ') >= 0) {
+        inputs = forms[i].getElementsByTagName('input');
+        for (j = 0; j < inputs.length; j++) {
+          if (inputs[j].name === 'id') { inputs[j].value = id; }
+          else if (inputs[j].name === 'back') { inputs[j].value = back || '/tv'; }
+          else if (inputs[j].name === 'variant') { inputs[j].value = variant || player.getAttribute('data-variant'); }
+          else if (inputs[j].name === 'tried') { inputs[j].value = tried || player.getAttribute('data-variant'); }
+        }
+        forms[i].style.display = Number(variant) > 0 ? '' : 'none';
+      }
+    }
+  }
+  function setChannelLinks(detail, stream) {
+    var links = document.getElementsByTagName('a'), i, classes;
+    for (i = 0; i < links.length; i++) {
+      classes = ' ' + String(links[i].className || '') + ' ';
+      if (classes.indexOf(' channel-detail-link ') >= 0) { links[i].href = detail; }
+      else if (classes.indexOf(' channel-stream-link ') >= 0) { links[i].href = stream; }
+    }
+  }
   function reportTvSource(result) {
     var xhr, titleId, variantId, body;
     if (channelResultSent || !player || player.getAttribute('data-kind') !== 'channel' || player.getAttribute('data-room') || !window.XMLHttpRequest) { return; }
@@ -246,12 +270,13 @@
       xhr.send(body);
     } catch (err) {}
   }
-  function switchChannel(target, back) {
+  function switchChannel(target, back, variant, tried) {
     var xhr, message, token, body;
     if (channelBusy || !window.XMLHttpRequest || !player) { return; }
     channelBusy = true;
     token = player.getAttribute('data-token');
     body = 'op=channel-switch&csrf=' + encodeURIComponent(token) + '&id=' + encodeURIComponent(target) + '&back=' + encodeURIComponent(back || '/tv');
+    if (variant) { body += '&variant=' + encodeURIComponent(variant) + '&tried=' + encodeURIComponent(tried || player.getAttribute('data-variant')); }
     try {
       xhr = new XMLHttpRequest();
       xhr.open('POST', '/tv/submit', true);
@@ -262,7 +287,7 @@
         channelBusy = false;
         raw = String(xhr.responseText || '').split('\n');
         for (i = 0; i < raw.length; i++) { try { fields[i] = decodeURIComponent(raw[i]); } catch (err) { fields[i] = ''; } }
-        if (xhr.status !== 200 || fields.length < 12) {
+        if (xhr.status !== 200 || fields.length < 15) {
           messageNode = document.getElementById('media-message');
           if (messageNode) { messageNode.innerHTML = htmlText(fields[0] || 'Could not change channel.'); }
           return;
@@ -287,10 +312,26 @@
         if (message) { message.innerHTML = htmlText(fields[9] + ' / ' + fields[10] + ' · Native television playback'); }
         setChannelStep('prevchannel', fields[3]);
         setChannelStep('nextchannel', fields[4]);
+        setFallback(fields[0], back, fields[12], fields[11]);
+        setChannelLinks(fields[13], fields[2]);
         showChannelOverlay(fields);
       };
       xhr.send(body);
     } catch (err3) { channelBusy = false; }
+  }
+  function submitFallback(event, form) {
+    var ev = event || window.event, inputs = form.getElementsByTagName('input'), i, id = '', back = '', variant = '', tried = '';
+    if (!player || player.getAttribute('data-kind') !== 'channel' || player.getAttribute('data-room') || !window.XMLHttpRequest) { return true; }
+    for (i = 0; i < inputs.length; i++) {
+      if (inputs[i].name === 'id') { id = inputs[i].value; }
+      else if (inputs[i].name === 'back') { back = inputs[i].value; }
+      else if (inputs[i].name === 'variant') { variant = inputs[i].value; }
+      else if (inputs[i].name === 'tried') { tried = inputs[i].value; }
+    }
+    if (!id || !variant) { return true; }
+    stop(ev);
+    switchChannel(id, back, variant, tried);
+    return false;
   }
   function toggleMedia() {
     if (!player || !player.play || (player.getAttribute('data-room') && player.getAttribute('data-host') !== 'yes')) { return; }
@@ -340,6 +381,14 @@
       bind(items[i], 'focus', function (event) { var ev = event || window.event; mark(ev.target || ev.srcElement); });
     }
     player = document.getElementById('media');
+    if (player && player.getAttribute('data-kind') === 'channel' && !player.getAttribute('data-room')) {
+      var fallbackForms = document.getElementsByTagName('form'), formIndex;
+      for (formIndex = 0; formIndex < fallbackForms.length; formIndex++) {
+        if ((' ' + fallbackForms[formIndex].className + ' ').indexOf(' fallbackform ') >= 0) {
+          (function (form) { bind(form, 'submit', function (event) { return submitFallback(event, form); }); }(fallbackForms[formIndex]));
+        }
+      }
+    }
     var report = document.getElementById('stalker-debug-report');
     if(report && player) {
       var original = report.value, events = [], started = new Date().getTime();

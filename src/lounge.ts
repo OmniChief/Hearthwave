@@ -139,7 +139,7 @@ function frame(res:ServerResponse,user:User|null,section:string,heading:string,c
   const back=navigation?backDestination(navigation):'';
   const search=user?'<form class="global-search" action="/tv" method="get">'+hidden('screen','browse')+hidden('kind','all')+'<input type="text" name="q" maxlength="120" aria-label="Search your entertainment"><input class="commit" type="submit" value="Search"></form>':'';
   const backButton=back?'<a id="lounge-back" class="chip backbutton" href="'+esc(back)+'">&#8592; Back</a>':'';
-  let html='<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN"><html lang="en"><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+esc(heading)+' | Hearthwave</title><link rel="stylesheet" type="text/css" href="/lounge.css?v=0343"><script type="text/javascript" src="/lounge-keys.js?v=0362" defer="defer"></script></head><body><div id="screen"><div id="mast"><a class="wordmark" href="/tv"><span class="emblem">&#9672;</span> hearthwave<span class="accent">.</span></a>'+search+'<span class="edition">YOUR ENTERTAINMENT &nbsp; / &nbsp; TV</span></div><table class="shell" cellpadding="0" cellspacing="0"><tr>'+rail+'<td id="stage" valign="top"><div class="heading"><h1>'+esc(heading)+'</h1><!--LOUNGE_BACK--></div>'+content+'</td></tr></table><div class="footer">Move with arrows &nbsp; &middot; &nbsp; OK to select &nbsp; &middot; &nbsp; Back to return <span>'+href('/?modern=1','Desktop interface','plain')+'</span></div></div></body></html>';
+  let html='<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN"><html lang="en"><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+esc(heading)+' | Hearthwave</title><link rel="stylesheet" type="text/css" href="/lounge.css?v=0344"><script type="text/javascript" src="/lounge-keys.js?v=0365" defer="defer"></script></head><body><div id="screen"><div id="mast"><a class="wordmark" href="/tv"><span class="emblem">&#9672;</span> hearthwave<span class="accent">.</span></a>'+search+'<span class="edition">YOUR ENTERTAINMENT &nbsp; / &nbsp; TV</span></div><table class="shell" cellpadding="0" cellspacing="0"><tr>'+rail+'<td id="stage" valign="top"><div class="heading"><h1>'+esc(heading)+'</h1><!--LOUNGE_BACK--></div>'+content+'</td></tr></table><div class="footer">Move with arrows &nbsp; &middot; &nbsp; OK to select &nbsp; &middot; &nbsp; Back to return <span>'+href('/?modern=1','Desktop interface','plain')+'</span></div></div></body></html>';
   if(navigation)html=decorateNavigation(html,navigation);
   respond(res,status,html.replace('<!--LOUNGE_BACK-->',backButton));
 }
@@ -315,8 +315,10 @@ export async function loungeRequest(req:IncomingMessage,res:ServerResponse,url:U
     }
     if(op==='channel-switch'){
       if(item?.kind!=='channel'||f.get('csrf')!==csrf){return sendChannelSwitch(res,400,['Invalid channel request.']);}
-      const choice=playable(item,user.id)[0];
+      const options=playable(item,user.id),requestedVariant=idOf(f.get('variant')),choice=requestedVariant?options.find(v=>v.id===requestedVariant):options[0];
       if(!choice)return sendChannelSwitch(res,404,['This channel has no playable connection.']);
+      const tried=String(f.get('tried')||'').split(',').map(idOf).filter(Boolean);if(!tried.includes(choice.id))tried.push(choice.id);
+      const alternative=options.find(v=>!tried.includes(v.id));
       let address=choice.source_type==='folder'?'/api/media/'+choice.id+'/file':choice.url;
       if(choice.source_type==='stalker'&&address.startsWith('stalker:')){
         const source=getSource(choice.source_id);if(!source)return sendChannelSwitch(res,404,['This connection is no longer available.']);
@@ -324,7 +326,7 @@ export async function loungeRequest(req:IncomingMessage,res:ServerResponse,url:U
       }
       if(choice.source_type!=='folder'&&!imageUrl(address))return sendChannelSwitch(res,400,['The channel connection is not a supported media address.']);
       const neighbours=channelNeighbours(user.id,id,back),guide=channelNowNext(id),format=(row:{title:string;start:string}|null)=>row?[row.title,row.start]:['',''];
-      return sendChannelSwitch(res,200,[String(id),item.title,address,String(neighbours.previous),String(neighbours.next),...format(guide.now),...format(guide.next),choice.source_name,choice.quality_tier,String(choice.id)]);
+      return sendChannelSwitch(res,200,[String(id),item.title,address,String(neighbours.previous),String(neighbours.next),...format(guide.now),...format(guide.next),choice.source_name,choice.quality_tier,String(choice.id),String(alternative?.id||''),itemUrl(item,back),imageUrl(item.artwork)||'']);
     }
     if(op==='watch'){
       const roomId=idOf(f.get('room'));let room:{titleId:number;own:boolean;position:number;playing:boolean}|undefined;
@@ -337,7 +339,7 @@ export async function loungeRequest(req:IncomingMessage,res:ServerResponse,url:U
       let address=choice.source_type==='folder'?'/api/media/'+choice.id+'/file':choice.url;
       const tried=String(f.get('tried')||'').split(',').map(idOf).filter(Boolean).slice(0,20);if(!tried.includes(choice.id))tried.push(choice.id);
       const alternative=tried.length<20?playable(item,user.id).find(v=>!tried.includes(v.id)):undefined;
-      const fallback=alternative?post(csrf,'watch',{id,back,...(roomId?{room:roomId}:{}),variant:alternative.id,tried:tried.join(','),resume:f.get('resume')==='yes'?'yes':'no'},'Try next source','fallbackform'):'';
+      const fallback=alternative||item.kind==='channel'?post(csrf,'watch',{id,back,...(roomId?{room:roomId}:{}),variant:alternative?.id||choice.id,tried:tried.join(','),resume:f.get('resume')==='yes'?'yes':'no'},'Try next source','fallbackform'):'',fallbackMarkup=fallback&&!alternative?fallback.replace('<form class="fallbackform"','<form class="fallbackform" style="display:none"'):fallback;
       if(choice.source_type==='stalker'&&address.startsWith('stalker:')){
         const source=getSource(choice.source_id);if(!source)return error('This connection is no longer available.',404);
         if(debug){
@@ -364,8 +366,8 @@ export async function loungeRequest(req:IncomingMessage,res:ServerResponse,url:U
         adjacent+=channelStepForm(csrf,neighbours.previous,id,back,'Previous channel','prevchannel');
         adjacent+=channelStepForm(csrf,neighbours.next,id,back,'Next channel','nextchannel');
       }
-      const guideOverlay=item.kind==='channel'?'<div id="channel-now-next" class="channel-now-next" style="display:none"><div class="channel-now-next-name" id="channel-overlay-name"></div><div class="channel-now-next-row"><span>NOW</span><strong id="channel-overlay-now"></strong><time id="channel-overlay-now-time"></time></div><div class="channel-now-next-row"><span>NEXT</span><strong id="channel-overlay-next"></strong><time id="channel-overlay-next-time"></time></div></div>':'';
-      return render(sectionFor(item.kind),item.title,'<div class="toolbar">'+href(detail,'Back','chip return-target')+(room?href(query({screen:'room',id:roomId}),'Watch room'):'')+adjacent+'</div><div class="screenmedia">'+media+guideOverlay+'</div><div class="toolbar player-toolbar"><input class="commit" type="button" id="media-toggle" value="Play / pause"><input class="commit" type="button" id="media-full" value="Full screen">'+fallback+'</div><div id="media-message" class="caption" data-autonext="'+autoNext+'">'+esc(choice.source_name)+' / '+esc(choice.quality_tier)+' &middot; Native television playback</div><div class="toolbar">'+href(address,'Open stream directly')+href(detail,'Other versions')+'</div>'+debugPanel);
+      const guideOverlay=item.kind==='channel'?'<div id="channel-now-next" class="channel-now-next" style="display:none"><div class="channel-now-next-name"><img id="channel-overlay-logo" class="channel-now-next-logo" src="" alt="" style="display:none"><span id="channel-overlay-name"></span></div><div class="channel-now-next-row"><span>NOW</span><strong id="channel-overlay-now"></strong><time id="channel-overlay-now-time"></time></div><div class="channel-now-next-row"><span>NEXT</span><strong id="channel-overlay-next"></strong><time id="channel-overlay-next-time"></time></div></div>':'';
+      return render(sectionFor(item.kind),item.title,'<div class="toolbar">'+href(detail,'Back','chip return-target')+(room?href(query({screen:'room',id:roomId}),'Watch room'):'')+adjacent+'</div><div class="screenmedia">'+media+guideOverlay+'</div><div class="toolbar player-toolbar"><input class="commit" type="button" id="media-toggle" value="Play / pause"><input class="commit" type="button" id="media-full" value="Full screen">'+fallbackMarkup+'</div><div id="media-message" class="caption" data-autonext="'+autoNext+'">'+esc(choice.source_name)+' / '+esc(choice.quality_tier)+' &middot; Native television playback</div><div class="toolbar">'+href(address,'Open stream directly',item.kind==='channel'?'channel-stream-link':'chip')+href(detail,'Other versions',item.kind==='channel'?'channel-detail-link':'chip')+'</div>'+debugPanel);
     }
     return error('Unknown action.');
   }
