@@ -815,7 +815,9 @@ async function dispatchApi(req:IncomingMessage,res:ServerResponse,url:URL,body:B
     if(collectionId && (!collection || kind==='channel')) throw new HttpError(404,'Collection not found.');
     if (country && kind!=='channel') throw new HttpError(400,'Country filters apply only to Live channels.');
     if (!['','GB','US','other'].includes(country)) throw new HttpError(400,'Unknown Live country filter.');
-    if (genre && (kind==='channel' ? !liveGenres.includes(genre as typeof liveGenres[number]) : !['library','film','series'].includes(kind) || !libraryGenres.includes(genre as typeof libraryGenres[number]))) throw new HttpError(400,'Unknown genre filter for this catalogue.');
+    const liveSubcategoryParent=genre.endsWith('/24/7')?genre.slice(0,-5):'';
+    const validLiveGenre=liveGenres.includes(genre as typeof liveGenres[number]) || !!liveSubcategoryParent && liveGenres.includes(liveSubcategoryParent as typeof liveGenres[number]);
+    if (genre && (kind==='channel' ? !validLiveGenre : !['library','film','series'].includes(kind) || !libraryGenres.includes(genre as typeof libraryGenres[number]))) throw new HttpError(400,'Unknown genre filter for this catalogue.');
     const typedKind=kind as 'all'|'library'|ImportItem['kind'];
     const typedView=view as 'all'|'favourites'|'continue'|'watchlist',typedSort=sort as 'title'|'year'|'added'|'activity';
     const liveGenre=kind==='channel'?genre:'',libraryGenre=kind==='channel'?'':genre;
