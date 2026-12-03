@@ -414,7 +414,7 @@ export async function loungeRequest(req:IncomingMessage,res:ServerResponse,url:U
     return render(sectionFor(kind),collection?.name||kindNames[kind],kindbar+filter+(kind==='channel'?channelList(rows.slice(0,limit),back,csrf):shelf(rows.slice(0,limit),back,csrf))+pages);
   }
   if(screen==='guide'){
-    const slot=Math.max(-4,Math.min(40,Math.floor(Number(params.get('slot'))||0))),number=pageNo(params.get('page')),region=['GB','US','other'].includes(params.get('region')||'')?params.get('region')!:'',guideView=params.get('view')==='favourites'?'favourites':'all',search=(params.get('q')||'').slice(0,120),rawGenre=params.get('genre')||'',validGenre=rawGenre==='24/7'||liveGenres.includes(rawGenre as typeof liveGenres[number])||(rawGenre.endsWith('/24/7')&&liveGenres.includes(rawGenre.slice(0,-5) as typeof liveGenres[number])),genre=validGenre?rawGenre:'',limit=8;
+    const slot=Math.max(-4,Math.min(40,Math.floor(Number(params.get('slot'))||0))),number=pageNo(params.get('page')),region='',guideView=params.get('view')==='favourites'?'favourites':'all',search=(params.get('q')||'').slice(0,120),rawGenre=params.get('genre')||'',validGenre=rawGenre==='24/7'||liveGenres.includes(rawGenre as typeof liveGenres[number])||(rawGenre.endsWith('/24/7')&&liveGenres.includes(rawGenre.slice(0,-5) as typeof liveGenres[number])),genre=validGenre?rawGenre:'',limit=8;
     const activeGenre=genre.endsWith('/24/7')?genre.slice(0,-5):genre==='24/7'?'all':genre;
     const genreCounts:Record<string,number>=Object.fromEntries(channelGenreCounts(region,search,user.id,guideView).map(item=>[item.name,item.count]));
     const categories=liveGenres.filter(item=>(genreCounts[item]||0)>0||item===activeGenre);
@@ -425,9 +425,8 @@ export async function loungeRequest(req:IncomingMessage,res:ServerResponse,url:U
     const state={screen:'guide',q:search,view:guideView,region,genre,slot};
     const here=query({...state,page:number});
     const filterHref=(updates:Record<string,string|number>)=>query({...state,...updates,page:0});
-    const filter='<div class="filter"><form method="get" action="/tv">'+hidden('screen','guide')+hidden('view',guideView)+hidden('region',region)+hidden('genre',genre)+hidden('slot',slot)+'<label>Find <input type="text" name="q" maxlength="120" value="'+esc(search)+'"></label><input type="submit" class="commit" value="Search"></form>'+
+    const filter='<div class="filter">'+
       '<div class="filter-group"><strong>Show</strong><div class="filter-options">'+([['all','All channels'],['favourites','★ Favourites']] as Array<[string,string]>).map(([value,label])=>href(filterHref({view:value}),label,value===guideView?'primary':'chip')).join('')+'</div></div>'+
-      '<div class="filter-group"><strong>Region</strong><div class="filter-options">'+([['','All regions'],['GB','United Kingdom'],['US','United States'],['other','Other']] as Array<[string,string]>).map(([value,label])=>href(filterHref({region:value}),label,value===region?'primary':'chip')).join('')+'</div></div>'+
       '<div class="filter-group"><strong>Genre</strong><div class="filter-options">'+href(filterHref({genre:''}),'All genres',activeGenre==='all'?'primary':'chip')+categories.map(value=>href(filterHref({genre:value}),value+' ('+(genreCounts[value]||0)+')',activeGenre===value?'primary':'chip')).join('')+'</div></div>'+
       (subcategoryCount?'<div class="filter-group"><div class="filter-options">'+href(filterHref({genre:subcategory}),'24/7 ('+subcategoryCount+')',genre===subcategory?'primary':'chip')+'</div></div>':'')+'</div>';
     const now=Math.floor(Date.now()/1800000)*1800+slot*3600;
