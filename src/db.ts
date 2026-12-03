@@ -475,13 +475,39 @@ const saveLiveAlias=db.prepare('INSERT INTO live_variant_aliases(variant_id,alia
 const rememberLiveVariant=db.prepare(`INSERT INTO live_variant_identity(variant_id,original_title_id,name,country,artwork)
           SELECT id,?,?,?,? FROM variants WHERE source_id=? AND source_ref=?
           ON CONFLICT(variant_id) DO UPDATE SET original_title_id=CASE WHEN live_variant_identity.name=excluded.name AND live_variant_identity.country=excluded.country THEN live_variant_identity.original_title_id ELSE excluded.original_title_id END,name=excluded.name,country=excluded.country,artwork=excluded.artwork`);
-const channelCandidates = db.prepare("SELECT id,channel_country FROM titles WHERE kind='channel' AND canonical_key NOT LIKE 'channel:epg-station:%' AND channel_key=? LIMIT 25");
+const channelCandidates = db.prepare("SELECT id,channel_country FROM titles WHERE kind='channel' AND canonical_key NOT LIKE 'channel:epg-station:%' AND channel_key=? LIMIT 500");
 const existingKey = db.prepare('SELECT id FROM titles WHERE canonical_key=?');
 const updateMatchedChannel = db.prepare(`UPDATE titles SET
   title=CASE WHEN LENGTH(title)>LENGTH(?) THEN ? ELSE title END,
   artwork=COALESCE(NULLIF(artwork,''),?),
   channel_country=COALESCE(NULLIF(channel_country,''),?),
   live_genre=CASE WHEN live_genre='Other' THEN ? ELSE live_genre END WHERE id=?`);
+
+/** Merge duplicate provider identities for one channel into a single catalogue card. */
+function mergeChannelTitles(primaryId:number,duplicateIds:number[]):void {
+  for(const duplicateId of duplicateIds){
+    if(duplicateId===primaryId)continue;
+    db.prepare("UPDATE titles SET artwork=COALESCE(NULLIF(artwork,''),(SELECT artwork FROM titles WHERE id=?)),live_genre=CASE WHEN live_genre='Other' THEN (SELECT live_genre FROM titles WHERE id=?) ELSE live_genre END WHERE id=?").run(duplicateId,duplicateId,primaryId);
+    db.prepare('UPDATE variants SET title_id=? WHERE title_id=?').run(primaryId,duplicateId);
+    db.prepare('UPDATE live_variant_identity SET original_title_id=? WHERE original_title_id=?').run(primaryId,duplicateId);
+    db.prepare('INSERT OR IGNORE INTO live_epg_links(title_id,feed_id,channel_id) SELECT ?,feed_id,channel_id FROM live_epg_links WHERE title_id=?').run(primaryId,duplicateId);
+    db.prepare('DELETE FROM live_epg_links WHERE title_id=?').run(duplicateId);
+    db.prepare('INSERT OR IGNORE INTO guide_mappings(title_id,feed_id,channel_id) SELECT ?,feed_id,channel_id FROM guide_mappings WHERE title_id=?').run(primaryId,duplicateId);
+    db.prepare('DELETE FROM guide_mappings WHERE title_id=?').run(duplicateId);
+    db.prepare('INSERT OR IGNORE INTO favourites(user_id,title_id) SELECT user_id,? FROM favourites WHERE title_id=?').run(primaryId,duplicateId);
+    db.prepare('DELETE FROM favourites WHERE title_id=?').run(duplicateId);
+    db.prepare(`INSERT INTO progress(user_id,title_id,position_seconds,updated_at)
+      SELECT user_id,?,position_seconds,updated_at FROM progress WHERE title_id=?
+      ON CONFLICT(user_id,title_id) DO UPDATE SET position_seconds=MAX(progress.position_seconds,excluded.position_seconds),
+      updated_at=MAX(progress.updated_at,excluded.updated_at)`).run(primaryId,duplicateId);
+    db.prepare('DELETE FROM progress WHERE title_id=?').run(duplicateId);
+    db.prepare('INSERT OR IGNORE INTO watchlist(user_id,title_id,added) SELECT user_id,?,added FROM watchlist WHERE title_id=?').run(primaryId,duplicateId);
+    db.prepare('DELETE FROM watchlist WHERE title_id=?').run(duplicateId);
+    db.prepare('INSERT OR IGNORE INTO collection_items(collection_id,title_id,added_at) SELECT collection_id,?,added_at FROM collection_items WHERE title_id=?').run(primaryId,duplicateId);
+    db.prepare('DELETE FROM collection_items WHERE title_id=?').run(duplicateId);
+    db.prepare('DELETE FROM titles WHERE id=?').run(duplicateId);
+  }
+}
 const byImdb=db.prepare("SELECT id,year,imdb_id,tmdb_id FROM titles WHERE kind=? AND imdb_id=? LIMIT 3");
 const byTmdb=db.prepare("SELECT id,year,imdb_id,tmdb_id FROM titles WHERE kind=? AND tmdb_id=? LIMIT 3");
 const byLibraryName=db.prepare('SELECT id,year,imdb_id,tmdb_id FROM titles WHERE kind=? AND match_key=? LIMIT 40');
@@ -538,13 +564,18 @@ export function importBatch(sourceId: number, items: ImportItem[], generation: s
       const identity = item.kind === 'channel' ? channelKey(item.title) : '';
       const country = item.kind === 'channel' ? channelCountry(item.title,item.group,item.region) : '';
       const genre = item.kind === 'channel' ? channelGenre(item.title,item.group||'') : 'Other';
-      const existing = item.kind === 'channel' && !existingKey.get(key) ? channelCandidates.all(identity) as Array<{id:number;channel_country:string}> : [];
-      const compatible = existing.filter(row => !country || !row.channel_country || row.channel_country === country);
+      const existing = item.kind === 'channel' ? channelCandidates.all(identity) as Array<{id:number;channel_country:string}> : [];
+      const compatible = country ? existing.filter(row => !row.channel_country || row.channel_country === country) : existing.filter(row => !row.channel_country);
       const matchKey = ['film','series'].includes(item.kind) ? libraryMatchKey(item.title) : '';
       const {imdb,tmdb}=metadataIds(item);
       let titleId: number;
-      if (compatible.length === 1 && existing.length === 1) {
-        titleId = compatible[0].id;
+      if (compatible.length > 0 && (country || existing.length === 1)) {
+        const exactName=compatible.find(row=>{
+          const current=db.prepare('SELECT title FROM titles WHERE id=?').get(row.id) as {title:string}|undefined;
+          return current?.title.trim().toLowerCase()===name.trim().toLowerCase();
+        });
+        titleId=(exactName||compatible[0]).id;
+        mergeChannelTitles(titleId,compatible.map(row=>row.id));
         updateMatchedChannel.run(name,name,item.artwork || '',country,genre,titleId);
       } else {
         const merged = !existingKey.get(key) ? matchedLibraryTitle(item,matchKey,imdb,tmdb) : null;
@@ -576,6 +607,25 @@ export function completeImport(sourceId: number, generation: string): void {
 }
 
 db.exec('CREATE TABLE IF NOT EXISTS watchlist(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,title_id INTEGER NOT NULL REFERENCES titles(id) ON DELETE CASCADE,added INTEGER NOT NULL,PRIMARY KEY(user_id,title_id));');
+
+/** Consolidate already-imported provider duplicates on startup as well as on refresh. */
+function consolidateExistingChannelTitles():void {
+  const groups=db.prepare(`SELECT channel_key,channel_country,GROUP_CONCAT(id) AS ids
+    FROM titles WHERE kind='channel' AND channel_key<>'' AND canonical_key NOT LIKE 'channel:epg-station:%'
+      AND trim(title) NOT GLOB '#*#'
+    GROUP BY channel_key,channel_country HAVING COUNT(*)>1`).all() as Array<{channel_key:string;channel_country:string;ids:string}>;
+  transaction(()=>{
+    for(const group of groups){
+      const rows=db.prepare('SELECT id,title FROM titles WHERE id IN ('+group.ids.split(',').map(()=>'?').join(',')+') ORDER BY id')
+        .all(...group.ids.split(',').map(Number)) as Array<{id:number;title:string}>;
+      if(rows.length<2)continue;
+      const preferred=liveLineupOrder.find(name=>channelKey(name)===group.channel_key);
+      const target=rows.find(row=>preferred && row.title.trim().toLowerCase()===preferred.toLowerCase())||rows[0];
+      mergeChannelTitles(target.id,rows.map(row=>row.id));
+    }
+  });
+}
+consolidateExistingChannelTitles();
 export type CatalogueView='all'|'favourites'|'continue'|'watchlist';
 export type CatalogueSort='title'|'year'|'added'|'activity';
 export type SmartRuleKind='all'|'film'|'series'|'episode'|'music'|'photo';
@@ -646,9 +696,9 @@ export function listTitles(kind:BrowseKind,userId:number,query='',view:Catalogue
   const lineupOrderValue=kind==='channel' && view!=='favourites' ? liveLineupOrder.map(title=>title.trim().replace(/#/g,'').toLowerCase()).join(',') : '';
   const lineupPosition=`instr(','||?||',', ','||lower(trim(replace(t.title,'#','')))||',')`;
   const lineupOrderSql=`CASE WHEN ${lineupPosition}=0 THEN 999999 ELSE ${lineupPosition} END`;
-  const order=kind==='channel' && view==='favourites' ? 'f.position,t.title COLLATE NOCASE,t.id' : kind==='channel'? `${lineupOrderSql},t.title COLLATE NOCASE,t.id`:
+  const order=kind==='channel' ? `${lineupOrderSql},t.title COLLATE NOCASE,t.id`:
     {title:'t.title COLLATE NOCASE,t.id',year:'(t.year IS NULL),t.year DESC,t.title COLLATE NOCASE,t.id',added:'t.id DESC',activity:'(activity_at IS NULL),activity_at DESC,t.id DESC'}[sort];
-  const outerOrder=kind==='channel' && view==='favourites' ? 't.favourite_position,t.title COLLATE NOCASE,t.id' : order;
+  const outerOrder=order;
   // Select the requested page before counting versions or inspecting ROM paths.
   // No full-catalogue GROUP BY, and per-user filters can begin with a small indexed user table.
   return db.prepare("WITH selected AS MATERIALIZED (SELECT t.id,t.kind,t.title,t.year,t.season,t.episode,t.group_name,COALESCE(NULLIF(t.artwork,''),(SELECT parent.artwork FROM variants episode_variant JOIN titles parent ON parent.id=episode_variant.series_parent_id WHERE episode_variant.title_id=t.id AND episode_variant.series_parent_id IS NOT NULL AND parent.kind='series' AND NULLIF(parent.artwork,'') IS NOT NULL ORDER BY episode_variant.id LIMIT 1)) AS artwork,t.channel_country,t.live_genre,t.canonical_key,CASE WHEN f.title_id IS NULL THEN 0 ELSE 1 END AS favourite,f.position AS favourite_position,CASE WHEN w.title_id IS NOT NULL OR (t.kind='episode' AND EXISTS(SELECT 1 FROM variants ev JOIN watchlist sw ON sw.title_id=ev.series_parent_id AND sw.user_id=? WHERE ev.title_id=t.id AND ev.series_parent_id IS NOT NULL)) THEN 1 ELSE 0 END AS watchlisted,p.position_seconds,p.updated_at AS activity_at FROM titles t"+
