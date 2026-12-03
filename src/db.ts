@@ -10,7 +10,18 @@ import { ukSkyLineup } from './live-lineup-template.ts';
 import { secretStore } from './secrets.ts';
 import type { ImportItem, MediaKind, ProviderCategory, ProviderConfig, SourceInput, User } from './model.ts';
 const ukSkyProviderNameAliases:Record<string,string[]>={
+  // Provider display titles vary; keep these variants at their Sky XML slot.
   'BBC One Lon':['BBC One London','BBC One London.uk','BBC One','BBC One.uk','BBC 1','BBC 1.uk','BBC1','BBC1.uk'],
+  'ITV':['ITV.uk','ITV1','ITV 1','ITV1.uk','ITV 1.uk','ITV London','ITV London.uk','ITV HD','ITV1 HD'],
+  'Channel 4':['Channel4','Channel4.uk','Channel 4.uk','Channel 4 HD','Channel4 HD'],
+  'Channel 5':['Channel5','Channel5.uk','Channel 5.uk','5','5.uk','Channel 5 HD'],
+  'Sky1':['Sky 1','Sky One','Sky One.uk','Sky1.uk','Sky 1.uk','Sky1 HD'],
+  'Sky Living':['SkyLiving','Sky Living.uk','Sky Living HD'],
+  'Sky Atlantic':['SkyAtlantic','Sky Atlantic.uk','Sky Atlantic HD'],
+  'Watch':['Watch.uk','W','W.uk'],
+  'GOLD':['Gold.uk'],
+  'Dave':['DAVE.uk'],
+
   'BBC One Scot':['BBC One Scotland','BBC One Scotland.uk','BBC One Scot.uk'],
   'BBC One Wales':['BBC One Wales.uk'],
   'BBC One NI':['BBC One Northern Ireland','BBC One Northern Ireland.uk','BBC One NI.uk'],
