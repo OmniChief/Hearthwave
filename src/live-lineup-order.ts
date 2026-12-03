@@ -6,7 +6,7 @@
  */
 export const liveLineupOrder = [
   "BBC One Lon",
-  "BBC Two Eng",
+  "BBC Two",
   "ITV",
   "Channel 4",
   "Channel 5",

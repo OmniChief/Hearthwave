@@ -38,7 +38,7 @@ const ukSkyProviderNameAliases:Record<string,string[]>={
   'BBC One West':['BBC One West.uk'],
   'BBC One S West':['BBC One South West','BBC One South West.uk'],
   'BBC One CI':['BBC One Channel Island','BBC One Channel Islands','BBC One Channel Island.uk','BBC One Channel Islands.uk'],
-  'BBC Two Eng':['BBC Two England','BBC Two England.uk','BBC Two','BBC Two.uk'],
+  'BBC Two':['BBC Two Eng','BBC Two Eng.uk','BBC Two England','BBC Two England.uk','BBC Two.uk','BBC 2','BBC 2.uk','BBC2','BBC2.uk'],
   'BBC Two Scot':['BBC Two Scotland','BBC Two Scotland.uk'],
   'BBC Two Wales':['BBC Two Wales.uk'],
   'BBC Two NI':['BBC Two Northern Ireland','BBC Two Northern Ireland.uk'],
@@ -799,9 +799,12 @@ function reconcileSkyLineupTitles():void {
       let targetId=targetByGroup.get(groupKey);
       if(!targetId) {
         const existing=existingKey.get(groupKey) as {id:number}|undefined;
-        if(existing) targetId=existing.id;
+        const identityName=siteId?(ukSkyLineup.find(channel=>channel.siteId===siteId)?.name||name):name;
+        if(existing) {
+          targetId=existing.id;
+          if(siteId) db.prepare('UPDATE titles SET title=?,channel_key=?,channel_country=? WHERE id=?').run(identityName,channelKey(identityName),country,targetId);
+        }
         else {
-          const identityName=siteId?(ukSkyLineup.find(channel=>channel.siteId===siteId)?.name||name):name;
           targetId=Number((upsertTitle.get(groupKey,'channel',identityName,null,null,null,'',variant.source_artwork||parent.artwork,channelKey(identityName),country,'','',null,null,'','','',parent.live_genre||'Other') as {id:number}).id);
         }
         targetByGroup.set(groupKey,targetId);
