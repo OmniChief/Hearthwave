@@ -392,6 +392,20 @@ if (schemaVersion < 14) {
     COMMIT;
   `);
 }
+if (schemaVersion < 15) {
+  db.exec(`
+    BEGIN IMMEDIATE;
+    CREATE TABLE tv_channel_source_health (
+      variant_id INTEGER PRIMARY KEY REFERENCES variants(id) ON DELETE CASCADE,
+      successful_starts INTEGER NOT NULL DEFAULT 0,
+      failed_starts INTEGER NOT NULL DEFAULT 0,
+      last_success_at TEXT,
+      last_failure_at TEXT
+    );
+    PRAGMA user_version = 15;
+    COMMIT;
+  `);
+}
 db.prepare("UPDATE sources SET status='interrupted',last_error='Previous source operation was interrupted; run it again.' WHERE status IN ('scanning','discovering','cancelling')").run();
 db.prepare("UPDATE guide_feeds SET status='interrupted',last_error='Previous guide import was interrupted; import again.' WHERE status='importing'").run();
 
@@ -1114,6 +1128,32 @@ export function saveLastWorkingChannelVariant(userId:number,titleId:number,varia
 export function clearLastWorkingChannelVariant(userId:number,titleId:number,variantId:number):void {
   db.prepare(`DELETE FROM user_channel_sources WHERE user_id=? AND variant_id=? AND variant_id IN
     (SELECT id FROM variants WHERE title_id=? AND series_parent_id IS NULL)`).run(userId,variantId,titleId);
+}
+
+export function getBestTvChannelVariant(titleId:number):number|null {
+  const row=db.prepare(`SELECT h.variant_id FROM tv_channel_source_health h
+    JOIN variants v ON v.id=h.variant_id JOIN titles t ON t.id=v.title_id
+    WHERE t.id=? AND t.kind='channel' AND v.series_parent_id IS NULL
+      AND h.successful_starts>h.failed_starts
+    ORDER BY 1.0*(h.successful_starts+2)/(h.successful_starts+h.failed_starts+4) DESC,
+      h.successful_starts-h.failed_starts DESC,h.successful_starts DESC,h.last_success_at DESC,h.variant_id
+    LIMIT 1`).get(titleId) as {variant_id:number}|undefined;
+  return row?.variant_id??null;
+}
+
+export function recordTvChannelSourceResult(titleId:number,variantId:number,success:boolean):boolean {
+  const variant=db.prepare(`SELECT v.id FROM variants v JOIN titles t ON t.id=v.title_id
+    WHERE v.id=? AND v.title_id=? AND v.series_parent_id IS NULL AND t.kind='channel'`).get(variantId,titleId);
+  if(!variant)return false;
+  db.prepare(`INSERT INTO tv_channel_source_health(variant_id,successful_starts,failed_starts,last_success_at,last_failure_at)
+    VALUES (?,?,?,CASE WHEN ?=1 THEN CURRENT_TIMESTAMP END,CASE WHEN ?=0 THEN CURRENT_TIMESTAMP END)
+    ON CONFLICT(variant_id) DO UPDATE SET
+      successful_starts=tv_channel_source_health.successful_starts+excluded.successful_starts,
+      failed_starts=tv_channel_source_health.failed_starts+excluded.failed_starts,
+      last_success_at=COALESCE(excluded.last_success_at,tv_channel_source_health.last_success_at),
+      last_failure_at=COALESCE(excluded.last_failure_at,tv_channel_source_health.last_failure_at)`)
+    .run(variantId,success?1:0,success?0:1,success?1:0,success?1:0);
+  return true;
 }
 
 function migrateEpisodeWatchlist(userId:number):void {

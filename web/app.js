@@ -8,7 +8,7 @@ import { prepareMedia } from './hls-playback.js';
 import { browserPlaybackCapabilities, connectionAdvice, nativeMediaFailure, playbackReport, streamFormat } from './playback-diagnostics.js';
 import { adjacentMedia, mediaQueue, presentation } from './local-media.js';
 
-const state = { session: null, page: 'home', requestView:false, playOffset: 0, playView:'all',liveView:'all', settingsTab: 'sources', kind: 'all', libraryView: 'all', libraryGenre: '', librarySort: 'title', libraryOffset: 0, libraryScroll: 0, libraryRequest: 0, collectionOverview: false, collectionId: 0, collectionName: '', collectionMode: 'manual', liveGroup: 'all', liveCountry: 'all', liveOffset: 0, liveRequest: 0, guideView: false, guideCountry: '', guideOffset: 0, guideChannelIds: [], guideDay: 0, guideSlot: Math.floor(new Date().getHours()/6)*6, guideRequest: 0, query: '', items: [], browseItems: [], mediaQueue: [], channelQueue: [], subtitleTracks: [], stats: null, sources: [], sourceJobs: {}, sourcePollTimer: null, detailId: null, seriesDetail: null, seriesEpisodes: [], seriesRefreshTimer: null, autoplayNext: false, qualityPreference: 'auto', activeTitle: null, variants: [], variantIndex: 0, resolvedUrl: null, playbackRequest: 0, playbackGeneration: 0, playbackAttempts: [], recoveryTimer: null, liveRetryIndex: -1, playbackStarted: false, lastMediaTime: 0, lastProgressSave: 0 };
+const state = { session: null, page: 'home', requestView:false, playOffset: 0, playView:'all',liveView:'all', settingsTab: 'sources', kind: 'all', libraryView: 'all', libraryGenre: '', librarySort: 'title', libraryOffset: 0, libraryScroll: 0, libraryRequest: 0, collectionOverview: false, collectionId: 0, collectionName: '', collectionMode: 'manual', liveGroup: 'all', liveCountry: 'all', liveOffset: 0, liveRequest: 0, guideView: false, guideStandalone:false, guideCountry: '', guideOffset: 0, guideChannelIds: [], guideDay: 0, guideSlot: Math.floor(new Date().getHours()/6)*6, guideRequest: 0, query: '', items: [], browseItems: [], mediaQueue: [], channelQueue: [], subtitleTracks: [], stats: null, sources: [], sourceJobs: {}, sourcePollTimer: null, detailId: null, seriesDetail: null, seriesEpisodes: [], seriesRefreshTimer: null, autoplayNext: false, qualityPreference: 'auto', activeTitle: null, variants: [], variantIndex: 0, resolvedUrl: null, playbackRequest: 0, playbackGeneration: 0, playbackAttempts: [], recoveryTimer: null, liveRetryIndex: -1, playbackStarted: false, lastMediaTime: 0, lastProgressSave: 0 };
 let releaseMedia = () => {};
 let failedPlaybackGeneration = -1;
 let latestUpdateCheck = null;
@@ -106,9 +106,12 @@ async function navigate(destination, recordHistory = true) {
   const next = headings[destination] ? destination : 'home';
   if (recordHistory) rememberPage(next);
   state.requestView=false;
-  state.guideView = false;
+  state.guideView = next === 'live';
+  state.guideStandalone = next === 'live';
   state.guideOffset = 0;
   state.guideRequest++;
+  state.guideChannelIds = [];
+  if (state.guideView) { state.guideDay=0;state.guideSlot=Math.floor(new Date().getHours()/6)*6; }
   state.libraryRequest++;
   state.liveRequest++;
   clearTimeout(state.sourcePollTimer);clearTimeout(activityTimer);clearTimeout(updatePollTimer);workers.stopPolling();
@@ -186,7 +189,7 @@ async function renderHome() {
     <div class="stat-grid"><div class="stat"><small>Library titles</small><strong>${stats.items}</strong><span>Grouped across sources</span></div><div class="stat"><small>Live channels</small><strong>${stats.channels}</strong><span>One shared lineup</span></div><div class="stat"><small>Configured sources</small><strong>${stats.sources}</strong><span>Managed in Settings</span></div></div>
     ${continueWatching.items.length?`${heading('Continue watching','Resume where you left off.',`<button class="link-button" data-page="library" data-continue>See progress →</button>`)}<div class="cards">${continueWatching.items.map(mediaCard).join('')}</div>`:''}
     ${watchlist.items.length?`${heading('Your watchlist','Saved for later.','<button class="link-button" data-home-watchlist>See watchlist →</button>')}<div class="cards">${watchlist.items.map(mediaCard).join('')}</div>`:''}
-    ${favouriteChannels.items.length?`${heading('Favourite channels','Jump straight to your favourites.','<button class="link-button" data-home-live-favourites>See favourites →</button>')}<div class="live-list">${favouriteChannels.items.map(liveCard).join('')}</div>`:''}
+    ${favouriteChannels.items.length?`${heading('Favourite channels','Jump straight to your favourites.','<button class="link-button" data-home-live-favourites>Open Programme guide →</button>')}<div class="live-list">${favouriteChannels.items.map(liveCard).join('')}</div>`:''}
     ${heading('Your library', 'Pick up something good.', `<button class="link-button" data-page="library">View library →</button>`)}
     ${recent.length ? `<div class="cards">${recent.map(mediaCard).join('')}</div>` : emptyState('Your library starts here', 'Add a media folder in Settings, then scan it to discover films, episodes, music and photos.', '▣')}`;
 }
@@ -403,7 +406,8 @@ async function renderGuideGrid() {
   const windowMs=(end-start)*1000;
   const clock=value=>new Date(value).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'});
   const windowLabel=day.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'short'});
-  const result=await api(`/api/guide/grid?country=${encodeURIComponent(state.guideCountry)}&limit=30&offset=${state.guideOffset}&ids=${encodeURIComponent(state.guideChannelIds.join(','))}&q=${encodeURIComponent(state.query)}&start=${start}&end=${end}`);
+  const selection=state.guideChannelIds.length?`&ids=${encodeURIComponent(state.guideChannelIds.join(','))}`:'';
+  const result=await api(`/api/guide/grid?country=${encodeURIComponent(state.guideCountry)}&limit=30&offset=${state.guideOffset}${selection}&q=${encodeURIComponent(state.query)}&start=${start}&end=${end}`);
   if (state.page !== 'live' || !state.guideView || request!==state.guideRequest) return;
   state.items=result.items;
   state.channelQueue=result.items.filter(item=>item.source_count>0).map(item=>item.id);
@@ -1271,7 +1275,7 @@ page.addEventListener('click', async event => {
     try {await renderPage();window.scrollTo({top:0,behavior:'instant'});}catch(error){notify(error.message,true);}
     return;
   }
-  if (target.dataset.guideView) {const opening=target.dataset.guideView==='open';if(opening){state.guideChannelIds=state.items.map(item=>Number(item.id)).filter(id=>Number.isSafeInteger(id)&&id>0);state.guideDay=0;state.guideSlot=Math.floor(new Date().getHours()/6)*6;}else state.guideChannelIds=[];state.guideView=opening;state.guideOffset=0;state.guideRequest++;return renderPage();}
+  if (target.dataset.guideView) {const opening=target.dataset.guideView==='open';if(opening){state.guideChannelIds=state.items.map(item=>Number(item.id)).filter(id=>Number.isSafeInteger(id)&&id>0);state.guideDay=0;state.guideSlot=Math.floor(new Date().getHours()/6)*6;}else state.guideChannelIds=[];state.guideView=opening;state.guideStandalone=false;state.guideOffset=0;state.guideRequest++;return renderPage();}
   if (target.dataset.guideCountry !== undefined) { state.guideCountry=target.dataset.guideCountry;state.guideOffset=0;return renderPage(); }
   if (target.dataset.guideSlot !== undefined) {state.guideSlot=Number(target.dataset.guideSlot);return renderPage();}
   if (target.dataset.guideDay !== undefined) {state.guideDay=Math.max(0,Math.min(6,state.guideDay+Number(target.dataset.guideDay)));return renderPage();}
@@ -1627,7 +1631,7 @@ function tvBack(inPlayer) {
   if (state.seriesDetail && $('[data-series-back]')) return $('[data-series-back]').click();
   if(state.page==='library' && state.collectionId) {state.collectionId=0;state.collectionName='';state.collectionOverview=true;state.libraryOffset=0;void renderPage().catch(error=>notify(error.message,true));return;}
   if(state.page==='library' && state.collectionOverview) {state.collectionOverview=false;void renderPage().catch(error=>notify(error.message,true));return;}
-  if (state.guideView) {state.guideView=false;state.guideRequest++;void renderPage().catch(error=>notify(error.message,true));return;}
+  if (state.guideView && !state.guideStandalone) {state.guideView=false;state.guideRequest++;void renderPage().catch(error=>notify(error.message,true));return;}
   const guide=$('#guide-panel');
   if (guide && !guide.hidden) {guide.hidden=true;guide.innerHTML='';return;}
   if (pageHistory.length) return navigate(pageHistory.pop(), false);

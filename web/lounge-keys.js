@@ -9,6 +9,7 @@
   var backInFlight = false;
   var backDown = false;
   var channelOverlayTimer = null, channelBusy = false;
+  var channelResultSent = false;
   var oldSamsung = /maple|orsay|samsung.*smart-tv/i.test(navigator.userAgent || '') && !/tizen/i.test(navigator.userAgent || '');
   function bind(node, name, callback, capture) {
     if (node.addEventListener) { node.addEventListener(name, callback, !!capture); }
@@ -230,6 +231,21 @@
       }
     }
   }
+  function reportTvSource(result) {
+    var xhr, titleId, variantId, body;
+    if (channelResultSent || !player || player.getAttribute('data-kind') !== 'channel' || player.getAttribute('data-room') || !window.XMLHttpRequest) { return; }
+    titleId = player.getAttribute('data-item');
+    variantId = player.getAttribute('data-variant');
+    if (!titleId || !variantId) { return; }
+    channelResultSent = true;
+    body = 'op=tv-source-result&csrf=' + encodeURIComponent(player.getAttribute('data-token')) + '&id=' + encodeURIComponent(titleId) + '&variant=' + encodeURIComponent(variantId) + '&result=' + encodeURIComponent(result);
+    try {
+      xhr = new XMLHttpRequest();
+      xhr.open('POST', '/tv/submit', true);
+      xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+      xhr.send(body);
+    } catch (err) {}
+  }
   function switchChannel(target, back) {
     var xhr, message, token, body;
     if (channelBusy || !window.XMLHttpRequest || !player) { return; }
@@ -246,14 +262,16 @@
         channelBusy = false;
         raw = String(xhr.responseText || '').split('\n');
         for (i = 0; i < raw.length; i++) { try { fields[i] = decodeURIComponent(raw[i]); } catch (err) { fields[i] = ''; } }
-        if (xhr.status !== 200 || fields.length < 11) {
+        if (xhr.status !== 200 || fields.length < 12) {
           messageNode = document.getElementById('media-message');
           if (messageNode) { messageNode.innerHTML = htmlText(fields[0] || 'Could not change channel.'); }
           return;
         }
+        channelResultSent = false;
         try {
           player.src = fields[2];
           player.setAttribute('data-item', fields[0]);
+          player.setAttribute('data-variant', fields[11]);
           player.setAttribute('data-offset', '0');
           player.removeAttribute('data-autonext');
           player.load();
@@ -345,6 +363,7 @@
       }
       bind(player, 'timeupdate', function () { storePosition(false); });
       bind(player, 'pause', function () { storePosition(true); });
+      bind(player, 'playing', function () { reportTvSource('success'); });
       bind(player, 'ended', function () {
         storePosition(true);
         var note = document.getElementById('media-message');
@@ -354,9 +373,12 @@
       if (toggle) { if (player.getAttribute('data-room') && player.getAttribute('data-host') !== 'yes') { toggle.style.display = 'none'; } else { bind(toggle, 'click', toggleMedia); } }
       if (full) { if ((screen && (screen.requestFullscreen || screen.webkitRequestFullscreen || screen.mozRequestFullScreen || screen.msRequestFullscreen)) || player.requestFullscreen || player.webkitRequestFullscreen || player.webkitEnterFullscreen || player.mozRequestFullScreen || player.msRequestFullscreen) { bind(full, 'click', fullMedia); } else { full.style.display = 'none'; } }
       bind(player, 'error', function () {
+        reportTvSource('failure');
         var message = document.getElementById('media-message');
         if (message) { message.innerHTML = 'This television cannot play this source. Use Try next source or choose another version.'; }
       });
+      if (player.getAttribute('data-kind') === 'channel' && player.readyState >= 3 && !player.paused) { reportTvSource('success'); }
+      else if (player.getAttribute('data-kind') === 'channel' && player.error) { reportTvSource('failure'); }
     }
     if (player && player.play && !initial) { initial = document.getElementById('media-toggle'); }
     var anchor = String(window.location.hash || '').slice(1);

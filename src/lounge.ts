@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import type { MediaKind, User } from './model.ts';
-import { hasUsers, listTitles, getTitleDetail, listVariants, getVariant, getSource, listSeriesEpisodes, storedGuide, listCollections, ownedCollection, createCollection, setCollectionMembership, setFavourite, setWatchlisted, saveProgress, getUserPreferences, setUserPreferences, dashboardStats, db } from './db.ts';
+import { hasUsers, listTitles, getTitleDetail, listVariants, getVariant, getSource, listSeriesEpisodes, storedGuide, listCollections, ownedCollection, createCollection, setCollectionMembership, setFavourite, setWatchlisted, saveProgress, getUserPreferences, setUserPreferences, getBestTvChannelVariant, recordTvChannelSourceResult, dashboardStats, db } from './db.ts';
 import { resolveProviderStream, debugStalkerStream } from './adapters/providers.ts';
 import { libraryGenres } from './library-genres.ts';
 import { liveGenres } from './catalogue.ts';
@@ -133,13 +133,13 @@ function respond(res:ServerResponse,code:number,html:string){
   res.writeHead(code,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' http: https:; media-src 'self' http: https:; connect-src 'self'; form-action 'self'; object-src 'none'; frame-ancestors 'none'"});
   res.end(html);
 }
-const navItems=[['home','Home','/tv'],['library','Library',query({screen:'browse',kind:'library'})],['live','Live',query({screen:'browse',kind:'channel'})],['play','Play',query({screen:'browse',kind:'game'})],['create','Create',query({screen:'create'})],['community','Community',query({screen:'community'})],['my-space','My Space',query({screen:'my-space'})],['saved','Collections',query({screen:'collections'})],['settings','Settings',query({screen:'settings'})]];
+const navItems=[['home','Home','/tv'],['library','Library',query({screen:'browse',kind:'library'})],['live','Live',query({screen:'guide'})],['play','Play',query({screen:'browse',kind:'game'})],['create','Create',query({screen:'create'})],['community','Community',query({screen:'community'})],['my-space','My Space',query({screen:'my-space'})],['saved','Collections',query({screen:'collections'})],['settings','Settings',query({screen:'settings'})]];
 function frame(res:ServerResponse,user:User|null,section:string,heading:string,content:string,status=200,navigation?:Navigation){
   const rail=user?'<td id="rail" valign="top"><div class="railcaption">YOUR WORLD</div>'+navItems.map(([key,label,path])=>href(path,label,'railitem'+(section===key?' active':''))).join('')+'<div class="railfooter">'+esc(user.username)+'</div></td>':'';
   const back=navigation?backDestination(navigation):'';
   const search=user?'<form class="global-search" action="/tv" method="get">'+hidden('screen','browse')+hidden('kind','all')+'<input type="text" name="q" maxlength="120" aria-label="Search your entertainment"><input class="commit" type="submit" value="Search"></form>':'';
   const backButton=back?'<a id="lounge-back" class="chip backbutton" href="'+esc(back)+'">&#8592; Back</a>':'';
-  let html='<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN"><html lang="en"><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+esc(heading)+' | Hearthwave</title><link rel="stylesheet" type="text/css" href="/lounge.css?v=0343"><script type="text/javascript" src="/lounge-keys.js?v=0361" defer="defer"></script></head><body><div id="screen"><div id="mast"><a class="wordmark" href="/tv"><span class="emblem">&#9672;</span> hearthwave<span class="accent">.</span></a>'+search+'<span class="edition">YOUR ENTERTAINMENT &nbsp; / &nbsp; TV</span></div><table class="shell" cellpadding="0" cellspacing="0"><tr>'+rail+'<td id="stage" valign="top"><div class="heading"><h1>'+esc(heading)+'</h1><!--LOUNGE_BACK--></div>'+content+'</td></tr></table><div class="footer">Move with arrows &nbsp; &middot; &nbsp; OK to select &nbsp; &middot; &nbsp; Back to return <span>'+href('/?modern=1','Desktop interface','plain')+'</span></div></div></body></html>';
+  let html='<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN"><html lang="en"><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+esc(heading)+' | Hearthwave</title><link rel="stylesheet" type="text/css" href="/lounge.css?v=0343"><script type="text/javascript" src="/lounge-keys.js?v=0362" defer="defer"></script></head><body><div id="screen"><div id="mast"><a class="wordmark" href="/tv"><span class="emblem">&#9672;</span> hearthwave<span class="accent">.</span></a>'+search+'<span class="edition">YOUR ENTERTAINMENT &nbsp; / &nbsp; TV</span></div><table class="shell" cellpadding="0" cellspacing="0"><tr>'+rail+'<td id="stage" valign="top"><div class="heading"><h1>'+esc(heading)+'</h1><!--LOUNGE_BACK--></div>'+content+'</td></tr></table><div class="footer">Move with arrows &nbsp; &middot; &nbsp; OK to select &nbsp; &middot; &nbsp; Back to return <span>'+href('/?modern=1','Desktop interface','plain')+'</span></div></div></body></html>';
   if(navigation)html=decorateNavigation(html,navigation);
   respond(res,status,html.replace('<!--LOUNGE_BACK-->',backButton));
 }
@@ -197,7 +197,11 @@ function programmeList(schedule:{programmes:Array<{start:string;title:string;des
 }
 function playable(item:Entry,uid:number){
   const pref=getUserPreferences(uid).qualityPreference,rank=pref==='sd'?3:pref==='hd'?2:pref==='fhd'?1:0;
-  return listVariants(item.id).filter(v=>!/^(?:xtream|stalker)-series:/.test(v.url)).sort((a,b)=>(a.quality_rank<rank?a.quality_rank+5:a.quality_rank)-(b.quality_rank<rank?b.quality_rank+5:b.quality_rank));
+  const knownTvSource=item.kind==='channel'?getBestTvChannelVariant(item.id):null;
+  return listVariants(item.id).filter(v=>!/^(?:xtream|stalker)-series:/.test(v.url)).sort((a,b)=>{
+    if(knownTvSource&&a.id!==b.id){if(a.id===knownTvSource)return -1;if(b.id===knownTvSource)return 1;}
+    return (a.quality_rank<rank?a.quality_rank+5:a.quality_rank)-(b.quality_rank<rank?b.quality_rank+5:b.quality_rank);
+  });
 }
 function channelNeighbours(userId:number,currentId:number,back:string):{previous:number;next:number}{
   let context:URL|undefined;
@@ -281,6 +285,11 @@ export async function loungeRequest(req:IncomingMessage,res:ServerResponse,url:U
       if(!name||name.length>70||/[\p{Cc}\p{Cf}]/u.test(name))return error('Enter a collection name of up to 70 characters.');
       createCollection(user.id,name);return stay(query({screen:'saved'}));
     }
+    if(op==='tv-source-result'){
+      const variantId=idOf(f.get('variant')),result=f.get('result');
+      if(item?.kind!=='channel'||(result!=='success'&&result!=='failure')||!recordTvChannelSourceResult(id,variantId,result==='success'))return error('This TV source result is invalid.',400);
+      res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;
+    }
     if(!item)return error('This title is no longer in your library.',404);
     const detail=itemUrl(item,back);
     if(op==='star'){setFavourite(user.id,id,!item.favourite);return stay(detail);}
@@ -315,7 +324,7 @@ export async function loungeRequest(req:IncomingMessage,res:ServerResponse,url:U
       }
       if(choice.source_type!=='folder'&&!imageUrl(address))return sendChannelSwitch(res,400,['The channel connection is not a supported media address.']);
       const neighbours=channelNeighbours(user.id,id,back),guide=channelNowNext(id),format=(row:{title:string;start:string}|null)=>row?[row.title,row.start]:['',''];
-      return sendChannelSwitch(res,200,[String(id),item.title,address,String(neighbours.previous),String(neighbours.next),...format(guide.now),...format(guide.next),choice.source_name,choice.quality_tier]);
+      return sendChannelSwitch(res,200,[String(id),item.title,address,String(neighbours.previous),String(neighbours.next),...format(guide.now),...format(guide.next),choice.source_name,choice.quality_tier,String(choice.id)]);
     }
     if(op==='watch'){
       const roomId=idOf(f.get('room'));let room:{titleId:number;own:boolean;position:number;playing:boolean}|undefined;
@@ -341,7 +350,7 @@ export async function loungeRequest(req:IncomingMessage,res:ServerResponse,url:U
       if(choice.source_type!=='folder'&&!imageUrl(address))return error('The source does not offer a supported HTTP media address.');
       if(!originalRoute&&!originalTrail.length)navigation.trail=pushRoute(pushRoute(originalTrail,back),detail);
       const offset=room?Math.max(0,Number(room.position)||0):f.get('resume')==='yes'?Math.max(0,Number(item.position_seconds)||0):0;
-      const attrs=' id="media" src="'+esc(address)+ '" controls="controls"'+(!room||room.own||room.playing?' autoplay="autoplay"':'')+' preload="metadata" data-item="'+id+'" data-kind="'+esc(item.kind)+'" data-offset="'+offset+'" data-token="'+esc(csrf)+'"'+(room?' data-room="'+roomId+'" data-host="'+(room.own?'yes':'no')+'"':'');
+      const attrs=' id="media" src="'+esc(address)+ '" controls="controls"'+(!room||room.own||room.playing?' autoplay="autoplay"':'')+' preload="metadata" data-item="'+id+'" data-variant="'+choice.id+'" data-kind="'+esc(item.kind)+'" data-offset="'+offset+'" data-token="'+esc(csrf)+'"'+(room?' data-room="'+roomId+'" data-host="'+(room.own?'yes':'no')+'"':'');
       const tag=item.kind==='music'?'audio':'video';
       const media=item.kind==='photo'?'<img class="viewphoto" src="'+esc(address)+'" alt="'+esc(item.title)+'">':'<'+tag+attrs+'>Native media playback is not available in this browser.</'+tag+'>';
       let adjacent='',autoNext='';
@@ -376,7 +385,7 @@ export async function loungeRequest(req:IncomingMessage,res:ServerResponse,url:U
     const stats=dashboardStats(),added=catalogue('library',user.id,'all',6,'added'),focus=catalogue('library',user.id,'continue',6,'activity'),saved=catalogue('library',user.id,'watchlist',6),favourites=catalogue('channel',user.id,'favourites',4),live=catalogue('channel',user.id,'all',4);
     const browse=(kind:Kind,view:View='all')=>query({screen:'browse',kind,view});
     return render('home','Home','<div class="spotlight"><div class="hero-disc"></div><div class="kicker">WELCOME TO HEARTHWAVE</div><h2>All your entertainment.<br>One happy place.</h2><p>Movies, music and live television belong together. Your own server, your sources and your choices.</p><div class="toolbar">'+href(browse('library'),'Explore your library','primary')+'</div></div><table class="stat-grid" cellspacing="8" cellpadding="0"><tr><td><span class="caption">Library titles</span><strong>'+stats.items+'</strong></td><td><span class="caption">Live channels</span><strong>'+stats.channels+'</strong></td><td><span class="caption">Configured sources</span><strong>'+stats.sources+'</strong></td></tr></table>'+
-      section('Continue watching',focus,'/tv',browse('library','continue'),csrf,'Resume where you left off.')+section('Your watchlist',saved,'/tv',browse('library','watchlist'),csrf,'Saved for later.')+section('Favourite channels',favourites,'/tv',browse('channel','favourites'),csrf,'Jump straight to your favourites.')+section('Your library',added,'/tv',browse('library'),csrf,'Pick up something good.')+section('Live television',live,'/tv',browse('channel'),csrf,'Your shared lineup.')+
+      section('Continue watching',focus,'/tv',browse('library','continue'),csrf,'Resume where you left off.')+section('Your watchlist',saved,'/tv',browse('library','watchlist'),csrf,'Saved for later.')+section('Favourite channels',favourites,'/tv',browse('channel','favourites'),csrf,'Jump straight to your favourites.')+section('Your library',added,'/tv',browse('library'),csrf,'Pick up something good.')+section('Live television',live,'/tv',query({screen:'guide'}),csrf,'Your shared lineup.')+
       (!added.length&&!live.length?'<p class="blank">Your library is ready when you are. Add sources from Settings.</p>':''));
   }
   if(screen==='browse'){
