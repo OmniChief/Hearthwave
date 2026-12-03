@@ -343,13 +343,17 @@ async function renderLive() {
   const countries=[['all','All regions'],['GB','United Kingdom'],['US','United States'],['other','Other']];
   const genreCounts=Object.fromEntries(result.genres.map(item=>[item.name,item.count]));
   const genres=liveGenres.filter(genre=>(genreCounts[genre]||0)>0 || genre===state.liveGroup);
+  const genreButtons=genres.map(genre=>{
+    const subcategory=`${genre}/24/7`,subcount=genreCounts[subcategory]||0;
+    return `<span class="genre-option"><button class="pill ${state.liveGroup===genre?'active':''}" data-group="${genre}">${genre} (${genreCounts[genre]||0})</button>${subcount?`<button class="pill genre-subcategory ${state.liveGroup===subcategory?'active':''}" data-group="${subcategory}">↳ 24/7 (${subcount})</button>`:''}</span>`;
+  }).join('');
   const selected=result.items;
   state.items=result.items;
   state.channelQueue=selected.filter(item=>item.source_count>0).map(item=>item.id);
   page.innerHTML = `<div class="preview-banner">The supplied channel lineup defines the order. XMLTV programme data is matched onto those channels without changing their positions. Provider channels not in the lineup appear afterwards.</div>
     <div class="toolbar"><button class="pill ${state.liveView==='all'?'active':''}" data-live-view="all">All channels</button><button class="pill ${state.liveView==='favourites'?'active':''}" data-live-view="favourites">★ Favourites</button></div>
     <div class="toolbar">${countries.map(([key,label])=>`<button class="pill ${state.liveCountry===key?'active':''}" data-country="${key}">${label}</button>`).join('')}</div>
-    <div class="toolbar"><button class="pill ${state.liveGroup==='all'?'active':''}" data-group="all">All genres</button>${genres.map(genre=>`<button class="pill ${state.liveGroup===genre?'active':''}" data-group="${genre}">${genre} (${genreCounts[genre]||0})</button>`).join('')}</div>
+    <div class="toolbar genre-rail"><button class="pill ${state.liveGroup==='all'?'active':''}" data-group="all">All genres</button>${genreButtons}</div>
     ${heading('Your live lineup', `${result.total} channel${result.total===1?'':'s'} · ${genres.length} genre${genres.length===1?'':'s'}`, '<button class="button button-quiet button-small" data-guide-view="open">Programme guide</button>')}
     ${selected.length ? `<div class="live-list">${selected.map(liveCard).join('')}</div>` : emptyState('No channels to show', 'Import an M3U playlist or create a direct channel in Settings > Sources.', '▻')}
     ${cataloguePager(result,'live')}
