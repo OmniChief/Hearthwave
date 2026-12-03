@@ -417,7 +417,7 @@ export async function loungeRequest(req:IncomingMessage,res:ServerResponse,url:U
     const slot=Math.max(-4,Math.min(40,Math.floor(Number(params.get('slot'))||0))),number=pageNo(params.get('page')),region=['GB','US','other'].includes(params.get('region')||'')?params.get('region')!:'',guideView=params.get('view')==='favourites'?'favourites':'all',limit=8;
     const rows=listTitles('channel',user.id,'',guideView,'title',limit+1,number*limit,region) as Entry[];
     const here=query({screen:'guide',region,page:number,slot,view:guideView});
-    const now=Math.floor(Date.now()/10800000)*10800+slot*10800;
+    const now=Math.floor(Date.now()/60000)*60+slot*10800;
     const listing=rows.slice(0,limit).map(row=>{
       const schedule=storedGuide(row.id,12,now,now+3*3600).programmes;
       return '<tr><td class="station">'+(imageUrl(row.artwork)?'<img class="guide-logo" src="'+esc(imageUrl(row.artwork))+'" alt="">':'')+href(itemUrl(row,here),row.title,'stationlink')+(row.source_count?post(csrf,'watch',{id:row.id,back:here},'Watch'):'<span class="caption">No connection</span>')+'</td><td>'+(schedule.length?schedule.map(p=>'<div class="programme tv-guide-programme" data-guide-start="'+esc(String(Date.parse(p.start)))+'" data-guide-end="'+esc(String(Date.parse(p.end)))+'"><span class="time">'+esc(programmeTime(p.start))+'</span> <span class="guide-programme-title">'+esc(p.title)+'</span><span class="guide-now-label">NOW</span></div>').join(''):'<span class="caption">Guide not available</span>')+'</td></tr>';
