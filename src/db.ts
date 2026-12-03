@@ -83,7 +83,7 @@ function lineupSiteIdForProviderChannel(title:string,country:string,group=''):st
   const siteId=lineupSiteIdForTitle(title,country);
   // A provider categorizing a purported Sky One stream as Movies/Sky Cinema is
   // strong evidence that its source belongs to a cinema channel, not Sky One.
-  if(siteId===skyOneSiteId && /\\b(?:MOVIES?|CINEMA|FILMS?)\\b/i.test(group)) return '';
+  if(siteId===skyOneSiteId && /\b(?:MOVIES?|CINEMA|FILMS?)\b/i.test(group)) return '';
   return siteId;
 }
 
