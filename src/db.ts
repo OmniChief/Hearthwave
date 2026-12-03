@@ -681,7 +681,8 @@ export function listTitles(kind:BrowseKind,userId:number,query='',view:Catalogue
   const lineupOrderValue=kind==='channel' && view!=='favourites' ? liveLineupOrder.map(title=>title.trim().replace(/#/g,'').toLowerCase()).join(',') : '';
   const lineupPosition=`instr(','||?||',', ','||lower(trim(replace(t.title,'#','')))||',')`;
   const lineupOrderSql=`CASE WHEN ${lineupPosition}=0 THEN 999999 ELSE ${lineupPosition} END`;
-  const order=kind==='channel' ? `${lineupOrderSql},t.title COLLATE NOCASE,t.id`:
+  const order=kind==='channel' && lineupOrderValue ? `${lineupOrderSql},t.title COLLATE NOCASE,t.id`:
+    kind==='channel' ? 't.title COLLATE NOCASE,t.id' :
     {title:'t.title COLLATE NOCASE,t.id',year:'(t.year IS NULL),t.year DESC,t.title COLLATE NOCASE,t.id',added:'t.id DESC',activity:'(activity_at IS NULL),activity_at DESC,t.id DESC'}[sort];
   const outerOrder=order;
   // Select the requested page before counting versions or inspecting ROM paths.
