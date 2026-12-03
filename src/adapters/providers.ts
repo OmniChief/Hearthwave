@@ -268,23 +268,29 @@ class StalkerClient {
       auth_second_step:1,image_version:218,hw_version:'1.7-BD-00',num_banks:2,client_type:'STB',video_out:'hdmi',
       not_valid_token:0,ver:'ImageDescription: 0.2.18-r14-pub-250; PORTAL version: 5.5.0; API Version: JS API version: 328; STB API version: 134; Player Engine version: 0x58c',
     });
+    const profiles:Entry[]=[profile];let fallback:string|null=null;
+    try { profiles.unshift(await this.call('account_info','get_main_info')); }
+    catch(error) { if(error instanceof ProviderError&&error.status===429)throw error; }
     const keys=new Set(['expire_billing_date','expires','expire_date','exp_date','expiry','expiry_date','expiration','expiration_date','expires_at','valid_until','end_date','account_expiry']);
-    const queue:Array<{value:unknown;depth:number}>=[{value:profile,depth:0}];
-    while(queue.length){
-      const current=queue.shift()!;
-      if(!current.value||typeof current.value!=='object'||current.depth>3)continue;
-      for(const [key,value] of Object.entries(current.value as Entry)){
-        if(keys.has(key.toLowerCase())&&value!=null&&typeof value!=='object'){
-          const raw=field(value).trim();if(!raw)continue;
-          if(/^(?:unlimited|never|no expiry|no expiration)$/i.test(raw))return 'Unlimited';
-          if(/^\d{10,13}$/.test(raw)){const n=Number(raw),date=new Date(raw.length===13?n:n*1000);if(Number.isFinite(date.getTime()))return date.toISOString();}
-          const parsed=Date.parse(raw);if(Number.isFinite(parsed))return new Date(parsed).toISOString();
-          if(raw.length<=80)return raw;
+    for(const root of profiles){
+      const queue:Array<{value:unknown;depth:number}>=[{value:root,depth:0}];
+      while(queue.length){
+        const current=queue.shift()!;
+        if(!current.value||typeof current.value!=='object'||current.depth>3)continue;
+        for(const [key,value] of Object.entries(current.value as Entry)){
+          if(keys.has(key.toLowerCase())&&value!=null&&typeof value!=='object'){
+            const raw=field(value).trim();if(!raw)continue;
+            if(/^(?:unlimited|never|no expiry|no expiration)$/i.test(raw)){fallback='No expiry set';continue;}
+            if(/^(?:0{4}-0{2}-0{2}(?:[ T]0{2}:0{2}:0{2})?|0{8}|0+)$/.test(raw)){fallback='No expiry set';continue;}
+            if(/^\d{10,13}$/.test(raw)){const n=Number(raw),date=new Date(raw.length===13?n:n*1000);if(Number.isFinite(date.getTime()))return date.toISOString();}
+            const parsed=Date.parse(raw);if(Number.isFinite(parsed))return new Date(parsed).toISOString();
+            if(raw.length<=80&&fallback===null)fallback=raw;
+          }
+          if(value&&typeof value==='object')queue.push({value,depth:current.depth+1});
         }
-        if(value&&typeof value==='object')queue.push({value,depth:current.depth+1});
       }
     }
-    return null;
+    return fallback;
   }
   /** Used only in the admin header comparison. Never send credentials to a different origin. */
   diagnosticDeviceHeaders():{origin:string;headers:Record<string,string>} {
