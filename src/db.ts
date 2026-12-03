@@ -45,15 +45,22 @@ const ukSkyProviderNameAliases:Record<string,string[]>={
 };
 const ukSkySiteByNameKey = new Map<string,string>();
 const ukSkyNameKeysBySite = new Map<string,string[]>();
+const ambiguousSkyNameKeys = new Set<string>();
 for (const channel of ukSkyLineup) {
   const names=[channel.name,...(ukSkyProviderNameAliases[channel.name]||[])];
   const keys=[...new Set(names.map(name=>channelKey(name)))];
   ukSkyNameKeysBySite.set(channel.siteId,keys);
   for (const key of keys) {
+    if (ambiguousSkyNameKeys.has(key)) continue;
     const current=ukSkySiteByNameKey.get(key);
-    if (current && current!==channel.siteId) ukSkySiteByNameKey.delete(key);
-    else if (!current) ukSkySiteByNameKey.set(key,channel.siteId);
+    if (current && current!==channel.siteId) {
+      ukSkySiteByNameKey.delete(key);
+      ambiguousSkyNameKeys.add(key);
+    } else if (!current) ukSkySiteByNameKey.set(key,channel.siteId);
   }
+}
+for (const [siteId,keys] of ukSkyNameKeysBySite) {
+  ukSkyNameKeysBySite.set(siteId,keys.filter(key=>ukSkySiteByNameKey.get(key)===siteId));
 }
 function lineupSiteIdForTitle(title:string,country:string):string {
   if (country && country!=='GB') return '';
@@ -667,9 +674,35 @@ export function completeImport(sourceId: number, generation: string): void {
 
 db.exec('CREATE TABLE IF NOT EXISTS watchlist(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,title_id INTEGER NOT NULL REFERENCES titles(id) ON DELETE CASCADE,added INTEGER NOT NULL,PRIMARY KEY(user_id,title_id));');
 
-// Existing duplicate channel identities are merged during provider imports. Do not run
-// a full-catalogue consolidation synchronously at startup: large NAS catalogues can
-// exceed the updater's 60-second health-check window before the HTTP server listens.
+// Reconcile only titles whose normalized names match the supplied UK Sky lineup.
+// This is bounded to lineup aliases and keeps region-specific site IDs separate.
+function reconcileSkyLineupTitles():void {
+  const keys=[...new Set([...ukSkyNameKeysBySite.values()].flat())];
+  const candidates=new Map<string,Array<{id:number;canonical_key:string;source_count:number}>>();
+  for(let i=0;i<keys.length;i+=400) {
+    const batch=keys.slice(i,i+400);
+    const rows=db.prepare(`SELECT t.id,t.canonical_key,t.channel_key,
+      (SELECT COUNT(*) FROM variants v WHERE v.title_id=t.id AND v.series_parent_id IS NULL) AS source_count
+      FROM titles t WHERE t.kind='channel' AND t.channel_country IN ('','GB')
+      AND t.channel_key IN (${batch.map(()=>'?').join(',')})`).all(...batch) as Array<{id:number;canonical_key:string;channel_key:string;source_count:number}>;
+    for(const row of rows) {
+      const siteId=ukSkySiteByNameKey.get(row.channel_key);
+      if(!siteId) continue;
+      const group=candidates.get(siteId)||[];
+      group.push(row);
+      candidates.set(siteId,group);
+    }
+  }
+  transaction(()=>{
+    for(const [siteId,rows] of candidates) {
+      if(rows.length<2) continue;
+      rows.sort((a,b)=>Number(b.canonical_key===`channel:gb:sky:${siteId}`)-Number(a.canonical_key===`channel:gb:sky:${siteId}`)||b.source_count-a.source_count||a.id-b.id);
+      mergeChannelTitles(rows[0].id,rows.slice(1).map(row=>row.id));
+    }
+  });
+}
+reconcileSkyLineupTitles();
+
 export type CatalogueView='all'|'favourites'|'continue'|'watchlist';
 export type CatalogueSort='title'|'year'|'added'|'activity';
 export type SmartRuleKind='all'|'film'|'series'|'episode'|'music'|'photo';
