@@ -566,7 +566,11 @@ export function importBatch(sourceId: number, items: ImportItem[], generation: s
       const country = item.kind === 'channel' ? channelCountry(item.title,item.group,item.region) : '';
       const genre = item.kind === 'channel' ? channelGenre(item.title,item.group||'') : 'Other';
       const existing = item.kind === 'channel' ? channelCandidates.all(identity) as Array<{id:number;channel_country:string}> : [];
-      const compatible = country ? existing.filter(row => !row.channel_country || row.channel_country === country) : existing.filter(row => !row.channel_country);
+      const knownCountries=[...new Set(existing.map(row=>row.channel_country).filter(Boolean))];
+      // An unlabelled provider stream may join a uniquely identified channel across
+      // sources. If the same name exists in multiple countries, keep it ambiguous.
+      const compatible = country ? existing.filter(row => !row.channel_country || row.channel_country === country) :
+        knownCountries.length<=1 ? existing : existing.filter(row => !row.channel_country);
       const matchKey = ['film','series'].includes(item.kind) ? libraryMatchKey(item.title) : '';
       const {imdb,tmdb}=metadataIds(item);
       let titleId: number;
