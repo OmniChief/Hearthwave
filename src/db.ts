@@ -53,7 +53,7 @@ for (const channel of ukSkyLineup) {
   ukSkyNameKeysBySite.set(channel.siteId,keys);
   // HD/SD feed names are quality variants of the standard channel. Prefer the
   // standard Sky slot when both normalize to the same display identity.
-  const priority=/(?:^|[\\s._(\\[])(?:HD|FHD|UHD|SD|4K|HEVC)$/i.test(channel.name)?0:1;
+  const priority=/\b(?:HD|FHD|UHD|SD|4K|HEVC)$/i.test(channel.name)?0:1;
   for (const key of keys) {
     if (ambiguousSkyNameKeys.has(key)) continue;
     const current=ukSkySiteByNameKey.get(key);
