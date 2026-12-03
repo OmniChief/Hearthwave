@@ -413,6 +413,26 @@
     if (!player || !player.play || (player.getAttribute('data-room') && player.getAttribute('data-host') !== 'yes')) { return; }
     try { if (player.paused) { player.play(); } else { player.pause(); } } catch (err) {}
   }
+  function updateTvGuideClock() {
+    var clock = document.getElementById('tv-guide-clock'), display = document.getElementById('tv-guide-current-time'), programmes, now, i, item, start, end, current, labels, j;
+    if (!clock) { return; }
+    now = new Date().getTime();
+    if (display) { display.innerHTML = new Date(now).toLocaleTimeString(); }
+    programmes = document.getElementsByTagName('div');
+    for (i = 0; i < programmes.length; i++) {
+      item = programmes[i];
+      if ((' ' + item.className + ' ').indexOf(' tv-guide-programme ') < 0) { continue; }
+      start = Number(item.getAttribute('data-guide-start'));
+      end = Number(item.getAttribute('data-guide-end'));
+      current = start <= now && end > now;
+      item.className = (' ' + item.className + ' ').replace(' is-current ', ' ').replace(/^\s+|\s+$/g, '');
+      if (current) { item.className += ' is-current'; }
+      labels = item.getElementsByTagName('span');
+      for (j = 0; j < labels.length; j++) {
+        if ((' ' + labels[j].className + ' ').indexOf(' guide-now-label ') >= 0) { labels[j].style.display = current ? 'inline' : 'none'; }
+      }
+    }
+  }
   function fullMedia() {
     if (!player) { return; }
     var container = player.parentNode, fn = container && (container.requestFullscreen || container.webkitRequestFullscreen || container.mozRequestFullScreen || container.msRequestFullscreen);
@@ -455,6 +475,15 @@
     var items = visibleControls(), i, initial = document.getElementById('account'), stage = document.getElementById('stage'), rail = document.getElementById('rail'), links;
     for (i = 0; i < items.length; i++) {
       bind(items[i], 'focus', function (event) { var ev = event || window.event; mark(ev.target || ev.srcElement); });
+    }
+    updateTvGuideClock();
+    var guideClock = document.getElementById('tv-guide-clock');
+    if (guideClock) {
+      window.setInterval(updateTvGuideClock, 60000);
+      if (guideClock.getAttribute('data-auto-now') === 'yes') {
+        var guideDelay = Number(guideClock.getAttribute('data-window-end')) * 1000 - new Date().getTime() + 1000;
+        if (guideDelay > 0) { window.setTimeout(function () { window.location.reload(); }, guideDelay); }
+      }
     }
     player = document.getElementById('media');
     if (player && player.getAttribute('data-kind') === 'channel' && !player.getAttribute('data-room')) {
