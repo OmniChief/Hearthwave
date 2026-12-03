@@ -700,8 +700,8 @@ export function completeImport(sourceId: number, generation: string): void {
 
 db.exec('CREATE TABLE IF NOT EXISTS watchlist(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,title_id INTEGER NOT NULL REFERENCES titles(id) ON DELETE CASCADE,added INTEGER NOT NULL,PRIMARY KEY(user_id,title_id));');
 
-// Reconcile only titles whose normalized names match the supplied UK Sky lineup.
-// This is bounded to lineup aliases and keeps region-specific site IDs separate.
+// Reconcile duplicate channel identities across all genres. Provider variants are
+// partitioned by their original names, with country and regional identity preserved.
 function reconcileSkyLineupTitles():void {
   type Parent={id:number;title:string;canonical_key:string;channel_country:string;channel_key:string;group_name:string;artwork:string;live_genre:string};
   type Variant={variant_id:number;title_id:number;source_name:string;source_country:string;source_artwork:string;source_group:string};
@@ -718,6 +718,17 @@ function reconcileSkyLineupTitles():void {
       AND channel_key IN (${batch.map(()=>'?').join(',')})`).all(...batch) as Parent[];
     for(const row of rows) parents.set(row.id,row);
   }
+  // Also consolidate exact-name duplicates in every genre/category, not only
+  // channels represented in the Sky lineup. Keep countries and regional names distinct.
+  const duplicateRows=db.prepare(`SELECT t.id,t.title,t.canonical_key,t.channel_country,t.channel_key,t.group_name,t.artwork,t.live_genre
+    FROM titles t
+    WHERE t.kind='channel'
+      AND EXISTS(SELECT 1 FROM variants v WHERE v.title_id=t.id AND v.series_parent_id IS NULL)
+      AND EXISTS(SELECT 1 FROM titles other
+        WHERE other.kind='channel' AND other.id<>t.id
+          AND other.channel_country=t.channel_country AND other.channel_key=t.channel_key
+          AND EXISTS(SELECT 1 FROM variants ov WHERE ov.title_id=other.id AND ov.series_parent_id IS NULL))`).all() as Parent[];
+  for(const row of duplicateRows) parents.set(row.id,row);
   // A previous import may have combined unrelated streams under a shared XMLTV ID.
   // Inspect each variant's original provider name so that row-level merges don't carry
   // those streams into the wrong Sky channel.
