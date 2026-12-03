@@ -478,13 +478,28 @@
   function fullMedia() {
     if (!player) { return; }
     var container = player.parentNode, fn = container && (container.requestFullscreen || container.webkitRequestFullscreen || container.mozRequestFullScreen || container.msRequestFullscreen);
-    if (!fn) { fn = player.requestFullscreen || player.webkitRequestFullscreen || player.webkitEnterFullscreen || player.mozRequestFullScreen || player.msRequestFullscreen; container = player; }
-    try { if (fn) { fn.call(container); } } catch (err) {}
+    if (container && (' ' + container.className + ' ').indexOf(' tv-fullscreen-fallback ') >= 0) { setFullscreenFallback(container, false); return; }
+    try { if (fn) { fn.call(container); } else if (container) { setFullscreenFallback(container, true); } } catch (err) { if (container) { setFullscreenFallback(container, true); } }
+  }
+  function setFullscreenFallback(container, enabled) {
+    var classes = ' ' + String(container.className || '') + ' ', bodyClasses;
+    if (enabled) {
+      if (classes.indexOf(' tv-fullscreen-fallback ') < 0) { container.className += ' tv-fullscreen-fallback'; }
+      bodyClasses = ' ' + String(document.body.className || '') + ' ';
+      if (bodyClasses.indexOf(' tv-fullscreen-fallback-body ') < 0) { document.body.className += ' tv-fullscreen-fallback-body'; }
+    } else {
+      container.className = classes.replace(' tv-fullscreen-fallback ', ' ').replace(/^\s+|\s+$/g, '');
+      bodyClasses = ' ' + String(document.body.className || '') + ' ';
+      document.body.className = bodyClasses.replace(' tv-fullscreen-fallback-body ', ' ').replace(/^\s+|\s+$/g, '');
+    }
   }
   function keydown(event) {
     var ev = event || window.event, code = ev.keyCode || ev.which, name = String(ev.key || ev.keyIdentifier || '').toLowerCase(), node = currentControl(), tag = node ? String(node.tagName).toLowerCase() : '', typing = tag === 'input' && (node.type === 'text' || node.type === 'password'), choosing = tag === 'select', channelUp, channelDown;
     if (tag === 'textarea') { typing = true; }
-    if (isBack(ev)) { return handleBack(ev); }
+    if (isBack(ev)) {
+      if (player && player.parentNode && (' ' + player.parentNode.className + ' ').indexOf(' tv-fullscreen-fallback ') >= 0) { setFullscreenFallback(player.parentNode, false); return stop(ev); }
+      return handleBack(ev);
+    }
     if (oldSamsung) {
       if (code === 29460) { code = 38; }
       else if (code === 29461) { code = 40; }
@@ -568,7 +583,7 @@
       });
       var toggle = document.getElementById('media-toggle'), full = document.getElementById('media-full'), screen = player.parentNode;
       if (toggle) { if (player.getAttribute('data-room') && player.getAttribute('data-host') !== 'yes') { toggle.style.display = 'none'; } else { bind(toggle, 'click', toggleMedia); } }
-      if (full) { if ((screen && (screen.requestFullscreen || screen.webkitRequestFullscreen || screen.mozRequestFullScreen || screen.msRequestFullscreen)) || player.requestFullscreen || player.webkitRequestFullscreen || player.webkitEnterFullscreen || player.mozRequestFullScreen || player.msRequestFullscreen) { bind(full, 'click', fullMedia); } else { full.style.display = 'none'; } }
+      if (full) { if (screen) { bind(full, 'click', fullMedia); } else { full.style.display = 'none'; } }
       bind(player, 'error', function () {
         clearChannelStartTimer();
         reportTvSource('failure');
