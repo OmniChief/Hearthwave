@@ -611,7 +611,7 @@ function browseFilter(kind:BrowseKind,query:string,view:CatalogueView,country:st
   const params:Array<string|number>=[];
   if(kind==='library')terms.push("t.kind NOT IN ('channel','game')");
   else if(kind!=='all'){terms.push('t.kind=?');params.push(kind);}
-  if(kind==='channel')terms.push("trim(t.title) NOT GLOB '#*#'");
+  terms.push("(t.kind<>'channel' OR trim(t.title) NOT GLOB '#*#')");
   if(query){terms.push("t.title LIKE ? ESCAPE '\\'");params.push('%'+query.replace(/[\\%_]/g,'\\$&')+'%');}
   if(view==='favourites')terms.push('f.title_id IS NOT NULL');
   if(view==='continue')terms.push('p.position_seconds>0');
