@@ -444,11 +444,23 @@
     }
     for (i = 0; i < programmes.length; i++) {
       item = programmes[i];
+      if ((' ' + item.className + ' ').indexOf(' tv-guide-ruler ') >= 0) {
+        labels = item.getElementsByTagName('span');
+        for (j = 0; j < labels.length; j++) {
+          left = Number(labels[j].getAttribute('data-guide-axis'));
+          if (isFinite(left)) { labels[j].style.left = left + '%'; labels[j].style.marginLeft = left > 90 ? '-36px' : '0'; }
+        }
+        continue;
+      }
       if ((' ' + item.className + ' ').indexOf(' tv-guide-timeline ') < 0) { continue; }
       markerStart = Number(item.getAttribute('data-guide-window-start'));
       markerEnd = Number(item.getAttribute('data-guide-window-end'));
       labels = item.getElementsByTagName('span');
       for (j = 0; j < labels.length; j++) {
+        if ((' ' + labels[j].className + ' ').indexOf(' tv-guide-hour-marker ') >= 0) {
+          left = Number(labels[j].getAttribute('data-guide-axis'));
+          if (isFinite(left)) { labels[j].style.left = left + '%'; }
+        }
         if ((' ' + labels[j].className + ' ').indexOf(' tv-guide-now-marker ') < 0) { continue; }
         marker = labels[j];
         if (isFinite(markerStart) && isFinite(markerEnd) && now >= markerStart && now <= markerEnd && markerEnd > markerStart) {
