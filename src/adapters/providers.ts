@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { providerJson, ProviderError, validateProviderUrl, inspectMediaHeaders } from './network.ts';
 import type { SourceRow } from '../db.ts';
 import type { GuideProgramme, ImportItem, ProviderCategory } from '../model.ts';
@@ -110,7 +111,7 @@ export async function fetchTitleMetadata(source:SourceRow,sourceRef:string):Prom
     if(!/^\d+$/.test(id)) return null;
     response=await xtreamClient(source).action(kind==='vod'?'get_vod_info':'get_series_info',{[kind==='vod'?'vod_id':'series_id']:id});
   } else if(source.type==='stalker') {
-    response=await new StalkerClient(source).call(kind==='vod'?'vod':'series','get_info',{video_id:id});
+    response=await stalkerPlaybackClient(source).call(kind==='vod'?'vod':'series','get_info',{video_id:id});
   } else return null;
   const data=parseTitleMetadata(response);
   return Object.values(data).some(value=>value!=null && value!=='')?data:null;
@@ -173,6 +174,7 @@ function portalFlag(value:unknown):boolean|undefined {
 class StalkerClient {
   endpoint: string;
   token = '';
+  private sessionPending: Promise<void> | null = null;
   private source: SourceRow;
   private trace?: string[];
   constructor(source: SourceRow, trace?: string[]) {
@@ -210,7 +212,13 @@ class StalkerClient {
     return value as Entry;
   }
   async session(): Promise<void> {
-    if (this.token) return;
+    if (this.token && !this.sessionPending) return;
+    if (!this.sessionPending) this.sessionPending = this.openSession();
+    const pending = this.sessionPending;
+    try { await pending; }
+    finally { if (this.sessionPending === pending) this.sessionPending = null; }
+  }
+  private async openSession(): Promise<void> {
     const base = this.endpoint.replace(/\/(?:server\/load|portal)\.php$/,'');
     const candidates = [this.endpoint,base+'/portal.php',base+'/server/load.php'];
     let last: unknown;
@@ -245,7 +253,13 @@ class StalkerClient {
   }
   async call(type: string, action: string, params: Record<string,string | number> = {}): Promise<Entry> {
     await this.session();
-    return this.request(type,action,params,this.token);
+    try { return await this.request(type,action,params,this.token); }
+    catch(error) {
+      if (!(error instanceof ProviderError) || error.message!=='Portal rejected the session or requested action.') throw error;
+      this.token='';
+      await this.session();
+      return this.request(type,action,params,this.token);
+    }
   }
   /** Used only in the admin header comparison. Never send credentials to a different origin. */
   diagnosticDeviceHeaders():{origin:string;headers:Record<string,string>} {
@@ -291,6 +305,17 @@ class StalkerClient {
   }
 }
 
+const stalkerPlaybackSessions = new Map<number,{fingerprint:string;client:StalkerClient}>();
+function stalkerPlaybackClient(source:SourceRow,trace?:string[]):StalkerClient {
+  if(trace)return new StalkerClient(source,trace);
+  const fingerprint=createHash('sha256').update(JSON.stringify([source.location,source.config])).digest('hex');
+  const existing=stalkerPlaybackSessions.get(source.id);
+  if(existing?.fingerprint===fingerprint)return existing.client;
+  const client=new StalkerClient(source);
+  stalkerPlaybackSessions.set(source.id,{fingerprint,client});
+  return client;
+}
+
 export async function discoverProvider(source: SourceRow): Promise<Category[]> {
   const discovered: Category[] = [];
   if (source.type === 'xtream') {
@@ -305,7 +330,7 @@ export async function discoverProvider(source: SourceRow): Promise<Category[]> {
       }
     }
   } else if (source.type === 'stalker') {
-    const client = new StalkerClient(source);
+    const client = stalkerPlaybackClient(source);
     for (const kind of providerKinds()) {
       const response = await client.call(kind === 'live' ? 'itv' : kind,kind === 'live' ? 'get_genres' : 'get_categories');
       for (const row of objects(response.data ?? response)) {
@@ -398,7 +423,7 @@ export async function* importProvider(source: SourceRow, categories: ProviderCat
       for (const item of xtreamRows(data,source,category)) yield item;
     }
   } else if (source.type === 'stalker') {
-    const client = new StalkerClient(source);
+    const client = stalkerPlaybackClient(source);
     for (const [index,category] of categories.entries()) {
       const type = category.kind === 'live' ? 'itv' : category.kind;
       const params: Record<string,string|number> = category.kind === 'live'
@@ -449,7 +474,7 @@ function decodeStalkerStream(source:SourceRow,encoded:string):{kind:Kind;cmd:str
 
 export async function resolveProviderStream(source:SourceRow,encoded:string,trace?:string[]):Promise<string>{
   const data=decodeStalkerStream(source,encoded);
-  return new StalkerClient(source,trace).resolve(data.kind,data.cmd,data.series||'',data);
+  return stalkerPlaybackClient(source,trace).resolve(data.kind,data.cmd,data.series||'',data);
 }
 
 function episodeNumber(value: unknown): number {
@@ -509,7 +534,7 @@ export async function discoverSeriesEpisodes(source: SourceRow, encoded: string,
     }
   } else if (source.type === 'stalker' && /^stalker-series:[^\x00-\x1f\x7f]{1,100}$/.test(encoded)) {
     const root = encoded.slice('stalker-series:'.length);
-    const client = new StalkerClient(source);
+    const client = stalkerPlaybackClient(source);
     const queue: Array<{id:string;season:number}> = [{id:root,season:0}];
     const visited = new Set<string>();
     const seen = new Set<string>();
@@ -598,7 +623,7 @@ export async function providerGuide(source: SourceRow, sourceRef: string): Promi
   } else if (source.type === 'stalker') {
     // Some Stalker portals expose EPG only as a full provider map.
     // Request a single short period, then extract only this channel.
-    const data = await new StalkerClient(source).call('itv','get_epg_info',{period:1});
+    const data = await stalkerPlaybackClient(source).call('itv','get_epg_info',{period:1});
     const guide = data.data ?? data;
     const channel = guide && typeof guide === 'object' ? (guide as Entry)[id] : undefined;
     const matched = channel ?? objects(guide).find(row => field(row.id || row.ch_id || row.channel_id) === id);
