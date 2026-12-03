@@ -1,7 +1,8 @@
 /**
- * Preferred UK channel sequence from the supplied WebGrab+Plus channel map.
- * XMLTV remains the source of guide data; channels absent from this list follow
- * the preferred stations at the end of their existing genre section.
+ * Preferred Live channel sequence from the supplied channel lineup.
+ * Marker lines beginning with ### are intentionally not channel entries.
+ * XMLTV guide data is matched onto channels; it never determines their order.
+ * Provider channels not present in this sequence are listed afterwards.
  */
 export const liveLineupOrder = [
   "BBC One Lon",

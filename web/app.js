@@ -346,7 +346,7 @@ async function renderLive() {
   const selected=result.items;
   state.items=result.items;
   state.channelQueue=selected.filter(item=>item.source_count>0).map(item=>item.id);
-  page.innerHTML = `<div class="preview-banner">Imported EPG stations define the lineup. IPTV and Stalker connections attach to matching stations. Only stations with an available indexed stream are listed; unmatched provider channels remain available.</div>
+  page.innerHTML = `<div class="preview-banner">The supplied channel lineup defines the order. XMLTV programme data is matched onto those channels without changing their positions. Provider channels not in the lineup appear afterwards.</div>
     <div class="toolbar"><button class="pill ${state.liveView==='all'?'active':''}" data-live-view="all">All channels</button><button class="pill ${state.liveView==='favourites'?'active':''}" data-live-view="favourites">★ Favourites</button></div>
     <div class="toolbar">${countries.map(([key,label])=>`<button class="pill ${state.liveCountry===key?'active':''}" data-country="${key}">${label}</button>`).join('')}</div>
     <div class="toolbar"><button class="pill ${state.liveGroup==='all'?'active':''}" data-group="all">All genres</button>${genres.map(genre=>`<button class="pill ${state.liveGroup===genre?'active':''}" data-group="${genre}">${genre} (${genreCounts[genre]||0})</button>`).join('')}</div>
