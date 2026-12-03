@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { canonicalKey, channelCountry, channelGenre, channelKey, cleanTitle, displayChannelTitle, displayLibraryTitle, isChannelSectionMarker, libraryMatchKey } from './catalogue.ts';
+import { canonicalKey, channelCountry, channelGenre, channelKey, cleanTitle, displayChannelTitle, displayLibraryTitle, isChannelSectionMarker, libraryMatchKey, liveGenres } from './catalogue.ts';
 import { classifyLibraryGenres } from './library-genres.ts';
 import { qualityRank, qualityTier, type QualityPreference, type QualityTier } from './quality.ts';
 import { ukSkyLineup } from './live-lineup-template.ts';
@@ -814,6 +814,7 @@ function collectionClause(collection:CollectionSettings|undefined,userId:number)
   return {sql:` AND ${terms.join(' AND ')}`,params};
 }
 type BrowseKind=MediaKind|'all'|'library';
+const live247Predicate=`(LOWER(t.title) LIKE '%24/7%' OR EXISTS(SELECT 1 FROM variants live_sub WHERE live_sub.title_id=t.id AND live_sub.series_parent_id IS NULL AND LOWER(live_sub.group_name) LIKE '%24/7%'))`;
 function browseFilter(kind:BrowseKind,query:string,view:CatalogueView,country:string,genre:string,libraryGenre:string,collection:CollectionSettings|undefined,userId:number){
   const terms:string[]=[];
   const params:Array<string|number>=[];
@@ -826,7 +827,13 @@ function browseFilter(kind:BrowseKind,query:string,view:CatalogueView,country:st
   if(view==='watchlist')terms.push('w.title_id IS NOT NULL');
   if(country==='other')terms.push("t.channel_country NOT IN ('GB','US')");
   else if(country){terms.push('t.channel_country=?');params.push(country);}
-  if(genre){terms.push('t.live_genre=?');params.push(genre);}
+  if(genre){
+    const parent=genre.endsWith('/24/7')?genre.slice(0,-5):'';
+    if(parent && liveGenres.includes(parent as typeof liveGenres[number])) {
+      terms.push('t.live_genre=?');params.push(parent);
+      terms.push(live247Predicate);
+    } else {terms.push('t.live_genre=?');params.push(genre);}
+  }
   if(libraryGenre){terms.push('EXISTS(SELECT 1 FROM library_genres lg WHERE lg.title_id=t.id AND lg.genre=?)');params.push(libraryGenre);}
   const rootOnly=kind!=='episode'&&!collection&&!(kind==='library'&&view==='continue');
   const variantFilter=rootOnly?' AND v.series_parent_id IS NULL':'';
@@ -940,6 +947,7 @@ export function libraryGenreCounts(kind:'library'|'film'|'series',userId:number,
     .all(...Array(joins.count).fill(userId),...filter.params) as Array<{name:string;count:number}>;
 }
 export function channelGenreCounts(country='',query='',userId=0,view:CatalogueView='all'):Array<{name:string;count:number}> {
+  const search=`%${query.replace(/[\\%_]/g,'\\export function channelGenreCounts(country='',query='',userId=0,view:CatalogueView='all'):Array<{name:string;count:number}> {
   const search=`%${query.replace(/[\\%_]/g,'\\$&')}%`;
   return db.prepare(`SELECT t.live_genre AS name,COUNT(*) AS count FROM titles t
     WHERE t.kind='channel' AND t.title LIKE ? ESCAPE '\\'
@@ -947,6 +955,16 @@ export function channelGenreCounts(country='',query='',userId=0,view:CatalogueVi
       AND (?='' OR (?='other' AND t.channel_country NOT IN ('GB','US')) OR t.channel_country=?)
       AND EXISTS (SELECT 1 FROM variants v WHERE v.title_id=t.id AND v.series_parent_id IS NULL)
     GROUP BY t.live_genre`).all(search,view,userId,country,country,country) as Array<{name:string;count:number}>;
+}')}%`;
+  const where=`t.kind='channel' AND t.title LIKE ? ESCAPE '\\'
+      AND (?<>'favourites' OR EXISTS(SELECT 1 FROM favourites f WHERE f.user_id=? AND f.title_id=t.id))
+      AND (?='' OR (?='other' AND t.channel_country NOT IN ('GB','US')) OR t.channel_country=?)
+      AND EXISTS (SELECT 1 FROM variants v WHERE v.title_id=t.id AND v.series_parent_id IS NULL)`;
+  const params=[search,view,userId,country,country,country];
+  const genres=db.prepare(`SELECT t.live_genre AS name,COUNT(*) AS count FROM titles t WHERE ${where} GROUP BY t.live_genre`).all(...params) as Array<{name:string;count:number}>;
+  const subcategories=db.prepare(`SELECT t.live_genre||'/24/7' AS name,COUNT(*) AS count FROM titles t
+    WHERE ${where} AND ${live247Predicate} GROUP BY t.live_genre`).all(...params) as Array<{name:string;count:number}>;
+  return [...genres,...subcategories];
 }
 
 export function titleExists(id: number): boolean {
