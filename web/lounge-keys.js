@@ -421,7 +421,7 @@
     try { if (player.paused) { player.play(); } else { player.pause(); } } catch (err) {}
   }
   function updateTvGuideClock() {
-    var clock = document.getElementById('tv-guide-clock'), display = document.getElementById('tv-guide-current-time'), programmes, now, i, item, start, end, current, labels, j;
+    var clock = document.getElementById('tv-guide-clock'), display = document.getElementById('tv-guide-current-time'), programmes, now, i, item, start, end, current, labels, j, left, width, marker, markerStart, markerEnd;
     if (!clock) { return; }
     now = new Date().getTime();
     if (display) { display.innerHTML = new Date(now).toLocaleTimeString(); }
@@ -431,13 +431,30 @@
       if ((' ' + item.className + ' ').indexOf(' tv-guide-programme ') < 0) { continue; }
       start = Number(item.getAttribute('data-guide-start'));
       end = Number(item.getAttribute('data-guide-end'));
+      left = Number(item.getAttribute('data-guide-left'));
+      width = Number(item.getAttribute('data-guide-width'));
+      if (isFinite(left) && isFinite(width)) { item.style.left = left + '%'; item.style.width = width + '%'; }
       current = start <= now && end > now;
       item.className = (' ' + item.className + ' ').replace(' is-current ', ' ').replace(/^\s+|\s+$/g, '');
       if (current) { item.className += ' is-current'; }
       labels = item.getElementsByTagName('span');
       for (j = 0; j < labels.length; j++) {
-        if ((' ' + labels[j].className + ' ').indexOf(' guide-now-label ') >= 0) { labels[j].style.display = current ? 'inline' : 'none'; }
         if ((' ' + labels[j].className + ' ').indexOf(' guide-progress-fill ') >= 0) { labels[j].style.width = progressPercent(start, end, now) + '%'; }
+      }
+    }
+    for (i = 0; i < programmes.length; i++) {
+      item = programmes[i];
+      if ((' ' + item.className + ' ').indexOf(' tv-guide-timeline ') < 0) { continue; }
+      markerStart = Number(item.getAttribute('data-guide-window-start'));
+      markerEnd = Number(item.getAttribute('data-guide-window-end'));
+      labels = item.getElementsByTagName('span');
+      for (j = 0; j < labels.length; j++) {
+        if ((' ' + labels[j].className + ' ').indexOf(' tv-guide-now-marker ') < 0) { continue; }
+        marker = labels[j];
+        if (isFinite(markerStart) && isFinite(markerEnd) && now >= markerStart && now <= markerEnd && markerEnd > markerStart) {
+          marker.style.left = ((now - markerStart) / (markerEnd - markerStart) * 100) + '%';
+          marker.style.display = 'block';
+        } else { marker.style.display = 'none'; }
       }
     }
   }
