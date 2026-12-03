@@ -46,17 +46,29 @@ const ukSkyProviderNameAliases:Record<string,string[]>={
 const ukSkySiteByNameKey = new Map<string,string>();
 const ukSkyNameKeysBySite = new Map<string,string[]>();
 const ambiguousSkyNameKeys = new Set<string>();
+const ukSkyNamePriority = new Map<string,number>();
 for (const channel of ukSkyLineup) {
   const names=[channel.name,...(ukSkyProviderNameAliases[channel.name]||[])];
   const keys=[...new Set(names.map(name=>channelKey(name)))];
   ukSkyNameKeysBySite.set(channel.siteId,keys);
+  // HD/SD feed names are quality variants of the standard channel. Prefer the
+  // standard Sky slot when both normalize to the same display identity.
+  const priority=/(?:^|[\\s._(\\[])(?:HD|FHD|UHD|SD|4K|HEVC)$/i.test(channel.name)?0:1;
   for (const key of keys) {
     if (ambiguousSkyNameKeys.has(key)) continue;
     const current=ukSkySiteByNameKey.get(key);
-    if (current && current!==channel.siteId) {
+    const currentPriority=ukSkyNamePriority.get(key)??-1;
+    if (!current) {
+      ukSkySiteByNameKey.set(key,channel.siteId);
+      ukSkyNamePriority.set(key,priority);
+    } else if (current!==channel.siteId && priority>currentPriority) {
+      ukSkySiteByNameKey.set(key,channel.siteId);
+      ukSkyNamePriority.set(key,priority);
+    } else if (current!==channel.siteId && priority===currentPriority) {
       ukSkySiteByNameKey.delete(key);
+      ukSkyNamePriority.delete(key);
       ambiguousSkyNameKeys.add(key);
-    } else if (!current) ukSkySiteByNameKey.set(key,channel.siteId);
+    }
   }
 }
 for (const [siteId,keys] of ukSkyNameKeysBySite) {
