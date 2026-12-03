@@ -681,18 +681,15 @@ export function listTitles(kind:BrowseKind,userId:number,query='',view:Catalogue
   migrateEpisodeWatchlist(userId);
   const filter=browseFilter(kind,query,view,country,genre,libraryGenre,collection,userId);
   const joins=browseJoins(view,collection);
-  // UK channel order comes from the one-time Sky XML template. Match provider XMLTV IDs
-  // first, then exact visible names; XMLTV programme feeds never define or change this order.
-  // Channels outside the template follow afterwards, grouped by the app's category order.
+  // The supplied Sky XML defines lineup order. Its service IDs match provider channel
+  // IDs stored in source_ref; its names are the fallback. XMLTV IDs are for guide matching only.
   const lineupEnabled=kind==='channel' && view!=='favourites';
-  // The Sky XML is the lineup: its service IDs and XMLTV IDs define channel positions.
-  // Names from that same file are the fallback; guide feed contents never order Live.
-  const lineupIdValue=lineupEnabled ? ukSkyLineup.flatMap(channel=>[channel.siteId,channel.xmltvId]).map(id=>id.trim().toLowerCase()).join(',') : '';
+  const lineupSiteIds=lineupEnabled ? ukSkyLineup.map(channel=>channel.siteId.trim().toLowerCase()).join(',') : '';
   const lineupNameValue=lineupEnabled ? liveLineupOrder.map(title=>title.trim().replace(/#/g,'').toLowerCase()).join(',') : '';
-  const lineupPosition=`COALESCE((SELECT MIN(instr(','||?||',', ','||lower(trim(v.epg_id))||',')) FROM variants v WHERE v.title_id=t.id AND v.epg_id<>'' AND instr(','||?||',', ','||lower(trim(v.epg_id))||',')>0),instr(','||?||',', ','||lower(trim(replace(t.title,'#','')))||','))`;
+  const lineupPosition=`COALESCE((SELECT MIN(instr(','||?||',', ','||lower(trim(substr(v.source_ref,instr(v.source_ref,':')+1)))||',')) FROM variants v WHERE v.title_id=t.id AND instr(','||?||',', ','||lower(trim(substr(v.source_ref,instr(v.source_ref,':')+1)))||',')>0),instr(','||?||',', ','||lower(trim(replace(t.title,'#','')))||','))`;
   const lineupOrderSql=lineupEnabled ? `CASE WHEN ${lineupPosition}=0 THEN 999999 ELSE ${lineupPosition} END` : '999999';
   const extraCategoryOrder=lineupEnabled ? `CASE t.live_genre WHEN 'General' THEN 0 WHEN 'Entertainment' THEN 1 WHEN 'Sports' THEN 2 WHEN 'Movies' THEN 3 WHEN 'News' THEN 4 WHEN 'Kids' THEN 5 WHEN 'Documentary' THEN 6 WHEN 'Music' THEN 7 ELSE 8 END` : '8';
-  const lineupParams=lineupEnabled ? [lineupIdValue,lineupIdValue,lineupNameValue] : [];
+  const lineupParams=lineupEnabled ? [lineupSiteIds,lineupSiteIds,lineupNameValue] : [];
   const order=kind==='channel' ? `${lineupOrderSql},${extraCategoryOrder},t.title COLLATE NOCASE,t.id`:
     {title:'t.title COLLATE NOCASE,t.id',year:'(t.year IS NULL),t.year DESC,t.title COLLATE NOCASE,t.id',added:'t.id DESC',activity:'(activity_at IS NULL),activity_at DESC,t.id DESC'}[sort];
   const outerOrder=order;
@@ -1074,11 +1071,12 @@ export function guideGrid(country:string,limit=40,query='',offset=0,windowStart?
   const filter="t.kind='channel' AND (?='' OR t.channel_country=?) AND t.title LIKE ? ESCAPE '\\' AND EXISTS(SELECT 1 FROM variants v WHERE v.title_id=t.id AND v.series_parent_id IS NULL)"+(channelIds===undefined?'':channelIds.length?' AND t.id IN ('+channelIds.map(()=>'?').join(',')+')':' AND 0');
   const params=[country,country,search,...(channelIds??[])];
   const total=Number(db.prepare('SELECT COUNT(*) AS total FROM titles t WHERE '+filter).get(...params)?.total||0);
-  const preferredOrder=ukSkyLineup.flatMap(channel=>[channel.siteId,channel.xmltvId]).map(id=>id.trim().toLowerCase()).join(',');
+  const preferredSiteIds=ukSkyLineup.map(channel=>channel.siteId.trim().toLowerCase()).join(',');
   const visibleNameOrder=liveLineupOrder.map(title=>title.trim().replace(/#/g,'').toLowerCase()).join(',');
-  const defaultOrdering=`CASE WHEN COALESCE((SELECT MIN(instr(','||?||',', ','||lower(trim(v.epg_id))||',')) FROM variants v WHERE v.title_id=t.id AND v.epg_id<>'' AND instr(','||?||',', ','||lower(trim(v.epg_id))||',')>0),instr(','||?||',', ','||lower(trim(replace(t.title,'#','')))||','))=0 THEN 999999 ELSE COALESCE((SELECT MIN(instr(','||?||',', ','||lower(trim(v.epg_id))||',')) FROM variants v WHERE v.title_id=t.id AND v.epg_id<>'' AND instr(','||?||',', ','||lower(trim(v.epg_id))||',')>0),instr(','||?||',', ','||lower(trim(replace(t.title,'#','')))||',')) END,`;
+  const providerPosition=`COALESCE((SELECT MIN(instr(','||?||',', ','||lower(trim(substr(v.source_ref,instr(v.source_ref,':')+1)))||',')) FROM variants v WHERE v.title_id=t.id AND instr(','||?||',', ','||lower(trim(substr(v.source_ref,instr(v.source_ref,':')+1)))||',')>0),instr(','||?||',', ','||lower(trim(replace(t.title,'#','')))||','))`;
+  const defaultOrdering=`CASE WHEN ${providerPosition}=0 THEN 999999 ELSE ${providerPosition} END,`;
   const ordering=channelIds?.length ? 'CASE t.id '+channelIds.map((id,index)=>'WHEN '+id+' THEN '+index).join(' ')+' ELSE '+channelIds.length+' END,' : defaultOrdering;
-  const rows=db.prepare("SELECT t.id,t.kind,t.title,t.artwork,t.channel_country,(SELECT COUNT(*) FROM variants v WHERE v.title_id=t.id AND v.series_parent_id IS NULL) AS source_count FROM titles t WHERE "+filter+" ORDER BY "+ordering+"CASE t.channel_country WHEN 'GB' THEN 0 WHEN 'US' THEN 1 ELSE 2 END, CASE WHEN "+activeEpg+" THEN 0 ELSE 1 END,t.title COLLATE NOCASE,t.id LIMIT ? OFFSET ?").all(...params,...(channelIds?.length?[]:[preferredOrder,preferredOrder,visibleNameOrder,preferredOrder,preferredOrder,visibleNameOrder]),limit,offset) as Array<{id:number;title:string;artwork:string;channel_country:string;source_count:number}>;
+  const rows=db.prepare("SELECT t.id,t.kind,t.title,t.artwork,t.channel_country,(SELECT COUNT(*) FROM variants v WHERE v.title_id=t.id AND v.series_parent_id IS NULL) AS source_count FROM titles t WHERE "+filter+" ORDER BY "+ordering+"CASE t.channel_country WHEN 'GB' THEN 0 WHEN 'US' THEN 1 ELSE 2 END, CASE WHEN "+activeEpg+" THEN 0 ELSE 1 END,t.title COLLATE NOCASE,t.id LIMIT ? OFFSET ?").all(...params,...(channelIds?.length?[]:[preferredSiteIds,preferredSiteIds,visibleNameOrder,preferredSiteIds,preferredSiteIds,visibleNameOrder]),limit,offset) as Array<{id:number;title:string;artwork:string;channel_country:string;source_count:number}>;
   return {items:rows.map(row=>{const guide=storedGuide(row.id,48,windowStart,windowEnd);return {...row,artwork:row.artwork||guide.icon,guide};}),total};
 }
 export function dashboardStats():{items:number;channels:number;sources:number}{
