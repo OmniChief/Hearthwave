@@ -214,15 +214,22 @@
     hours = date.getHours(); minutes = date.getMinutes();
     return (hours < 10 ? '0' : '') + hours + ':' + (minutes < 10 ? '0' : '') + minutes;
   }
+  function progressPercent(start, end, now) {
+    start = Number(start); end = Number(end);
+    if (!isFinite(start) || !isFinite(end) || end <= start) { return 0; }
+    return Math.max(0, Math.min(100, ((now - start) / (end - start)) * 100));
+  }
   function showChannelOverlay(fields) {
-    var overlay = document.getElementById('channel-now-next'), name = document.getElementById('channel-overlay-name'), logo = document.getElementById('channel-overlay-logo'), nowTitle = document.getElementById('channel-overlay-now'), nowTime = document.getElementById('channel-overlay-now-time'), nextTitle = document.getElementById('channel-overlay-next'), nextTime = document.getElementById('channel-overlay-next-time');
+    var overlay = document.getElementById('channel-now-next'), name = document.getElementById('channel-overlay-name'), logo = document.getElementById('channel-overlay-logo'), nowTitle = document.getElementById('channel-overlay-now'), nowTime = document.getElementById('channel-overlay-now-time'), nextTitle = document.getElementById('channel-overlay-next'), nextTime = document.getElementById('channel-overlay-next-time'), nowProgress = document.getElementById('channel-overlay-now-progress'), nextProgress = document.getElementById('channel-overlay-next-progress'), now = new Date().getTime();
     if (!overlay) { return; }
     if (name) { name.innerHTML = htmlText(fields[1]); }
-    if (logo) { if (fields[14]) { logo.src = fields[14]; logo.alt = fields[1] + ' logo'; logo.style.display = 'inline-block'; } else { logo.style.display = 'none'; } }
+    if (logo) { if (fields[16]) { logo.src = fields[16]; logo.alt = fields[1] + ' logo'; logo.style.display = 'inline-block'; } else { logo.style.display = 'none'; } }
     if (nowTitle) { nowTitle.innerHTML = htmlText(fields[5] || 'Programme information unavailable'); }
     if (nowTime) { nowTime.innerHTML = clockTime(fields[6]); }
-    if (nextTitle) { nextTitle.innerHTML = htmlText(fields[7] || 'No upcoming programme information'); }
-    if (nextTime) { nextTime.innerHTML = clockTime(fields[8]); }
+    if (nowProgress) { nowProgress.style.width = progressPercent(fields[6], fields[7], now) + '%'; }
+    if (nextTitle) { nextTitle.innerHTML = htmlText(fields[8] || 'No upcoming programme information'); }
+    if (nextTime) { nextTime.innerHTML = clockTime(fields[9]); }
+    if (nextProgress) { nextProgress.style.width = progressPercent(fields[9], fields[10], now) + '%'; }
     overlay.style.display = 'block';
     if (channelOverlayTimer !== null) { window.clearTimeout(channelOverlayTimer); }
     channelOverlayTimer = window.setTimeout(function () { overlay.style.display = 'none'; channelOverlayTimer = null; }, 5000);
@@ -360,7 +367,7 @@
         channelBusy = false;
         raw = String(xhr.responseText || '').split('\n');
         for (i = 0; i < raw.length; i++) { try { fields[i] = decodeURIComponent(raw[i]); } catch (err) { fields[i] = ''; } }
-        if (xhr.status !== 200 || fields.length < 15) {
+        if (xhr.status !== 200 || fields.length < 17) {
           messageNode = document.getElementById('media-message');
           if (fields.length >= 4 && Number(fields[1]) > 0) {
             setFallback(target, back, fields[2], fields[3]);
@@ -376,7 +383,7 @@
         try {
           player.src = fields[2];
           player.setAttribute('data-item', fields[0]);
-          player.setAttribute('data-variant', fields[11]);
+          player.setAttribute('data-variant', fields[13]);
           player.setAttribute('data-offset', '0');
           player.removeAttribute('data-autonext');
           player.load();
@@ -390,11 +397,11 @@
         }
         document.title = fields[1] + ' | Hearthwave';
         message = document.getElementById('media-message');
-        if (message) { message.innerHTML = htmlText(fields[9] + ' / ' + fields[10] + ' · Native television playback'); }
+        if (message) { message.innerHTML = htmlText(fields[11] + ' / ' + fields[12] + ' · Native television playback'); }
         setChannelStep('prevchannel', fields[3]);
         setChannelStep('nextchannel', fields[4]);
-        setFallback(fields[0], back, fields[12], fields[11]);
-        setChannelLinks(fields[13], fields[2]);
+        setFallback(fields[0], back, fields[14], fields[13]);
+        setChannelLinks(fields[15], fields[2]);
         showChannelOverlay(fields);
       };
       xhr.send(body);
@@ -430,6 +437,7 @@
       labels = item.getElementsByTagName('span');
       for (j = 0; j < labels.length; j++) {
         if ((' ' + labels[j].className + ' ').indexOf(' guide-now-label ') >= 0) { labels[j].style.display = current ? 'inline' : 'none'; }
+        if ((' ' + labels[j].className + ' ').indexOf(' guide-progress-fill ') >= 0) { labels[j].style.width = progressPercent(start, end, now) + '%'; }
       }
     }
   }
