@@ -86,6 +86,10 @@ function lineupSiteIdForProviderChannel(title:string,country:string,group=''):st
   if(siteId===skyOneSiteId && /\b(?:MOVIES?|CINEMA|FILMS?)\b/i.test(group)) return '';
   return siteId;
 }
+function ukSkyLineupPositionSql(alias='t'):string {
+  const slots=ukSkyLineup.map((channel,index)=>`WHEN 'channel:gb:sky:${channel.siteId}' THEN ${index}`).join(' ');
+  return `CASE ${alias}.canonical_key ${slots} ELSE 999999 END`;
+}
 
 
 const packageRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -848,11 +852,8 @@ export function listTitles(kind:BrowseKind,userId:number,query='',view:Catalogue
   // Rank channels against the supplied Sky XML itself; provider channels outside it follow afterward.
   // XMLTV IDs and programme-feed contents are never used to choose Live positions.
   const lineupEnabled=kind==='channel' && view!=='favourites';
-  const lineupNameValue=lineupEnabled ? ukSkyLineup.flatMap(channel=>[channel.name,...(ukSkyProviderNameAliases[channel.name]||[])]).map(name=>name.trim().replace(/#/g,'').toLowerCase()).join(',') : '';
-  const lineupPosition=`instr(','||?||',', ','||lower(trim(replace(t.title,'#','')))||',')`;
-  const lineupOrderSql=lineupEnabled ? `CASE WHEN ${lineupPosition}=0 THEN 999999 ELSE ${lineupPosition} END` : '999999';
+  const lineupOrderSql=lineupEnabled ? ukSkyLineupPositionSql() : '999999';
   const extraCategoryOrder=lineupEnabled ? `CASE t.live_genre WHEN 'General' THEN 0 WHEN 'Entertainment' THEN 1 WHEN 'Sports' THEN 2 WHEN 'Movies' THEN 3 WHEN 'News' THEN 4 WHEN 'Kids' THEN 5 WHEN 'Documentary' THEN 6 WHEN 'Music' THEN 7 ELSE 8 END` : '8';
-  const lineupParams=lineupEnabled ? [lineupNameValue] : [];
   const order=kind==='channel' ? `${lineupOrderSql},${extraCategoryOrder},t.title COLLATE NOCASE,t.id`:
     {title:'t.title COLLATE NOCASE,t.id',year:'(t.year IS NULL),t.year DESC,t.title COLLATE NOCASE,t.id',added:'t.id DESC',activity:'(activity_at IS NULL),activity_at DESC,t.id DESC'}[sort];
   const outerOrder=order;
@@ -865,7 +866,7 @@ export function listTitles(kind:BrowseKind,userId:number,query='',view:Catalogue
     "(SELECT MIN(v.id) FROM variants v WHERE v.title_id=t.id"+filter.variantFilter+") AS variant_id,"+
     "(SELECT COUNT(*) FROM variants v WHERE v.title_id=t.id"+filter.variantFilter+") AS source_count,"+
     "CASE WHEN t.kind='game' THEN (SELECT v.source_ref FROM variants v WHERE v.title_id=t.id"+filter.variantFilter+" ORDER BY v.id LIMIT 1) END AS game_path "+
-    "FROM selected t ORDER BY "+outerOrder).all(userId,...Array(joins.count).fill(userId),...filter.params,...(lineupEnabled?[...lineupParams,...lineupParams]:[]),Math.min(250,Math.max(1,limit)),Math.max(0,offset),...(lineupEnabled?[...lineupParams,...lineupParams]:[]));
+    "FROM selected t ORDER BY "+outerOrder).all(userId,...Array(joins.count).fill(userId),...filter.params,Math.min(250,Math.max(1,limit)),Math.max(0,offset));
 }
 export function countTitles(kind:BrowseKind,userId:number,query='',view:CatalogueView='all',country='',genre='',libraryGenre='',collection?:CollectionSettings):number{
   migrateEpisodeWatchlist(userId);
@@ -1234,11 +1235,9 @@ export function guideGrid(country:string,limit=40,query='',offset=0,windowStart?
   const filter="t.kind='channel' AND (?='' OR t.channel_country=?) AND t.title LIKE ? ESCAPE '\\' AND EXISTS(SELECT 1 FROM variants v WHERE v.title_id=t.id AND v.series_parent_id IS NULL)"+(channelIds===undefined?'':channelIds.length?' AND t.id IN ('+channelIds.map(()=>'?').join(',')+')':' AND 0');
   const params=[country,country,search,...(channelIds??[])];
   const total=Number(db.prepare('SELECT COUNT(*) AS total FROM titles t WHERE '+filter).get(...params)?.total||0);
-  const visibleNameOrder=ukSkyLineup.flatMap(channel=>[channel.name,...(ukSkyProviderNameAliases[channel.name]||[])]).map(name=>name.trim().replace(/#/g,'').toLowerCase()).join(',');
-  const lineupPosition=`instr(','||?||',', ','||lower(trim(replace(t.title,'#','')))||',')`;
-  const defaultOrdering=`CASE WHEN ${lineupPosition}=0 THEN 999999 ELSE ${lineupPosition} END,`;
+  const defaultOrdering=ukSkyLineupPositionSql()+',';
   const ordering=channelIds?.length ? 'CASE t.id '+channelIds.map((id,index)=>'WHEN '+id+' THEN '+index).join(' ')+' ELSE '+channelIds.length+' END,' : defaultOrdering;
-  const rows=db.prepare("SELECT t.id,t.kind,t.title,t.artwork,t.channel_country,(SELECT COUNT(*) FROM variants v WHERE v.title_id=t.id AND v.series_parent_id IS NULL) AS source_count FROM titles t WHERE "+filter+" ORDER BY "+ordering+"CASE t.channel_country WHEN 'GB' THEN 0 WHEN 'US' THEN 1 ELSE 2 END, CASE WHEN "+activeEpg+" THEN 0 ELSE 1 END,t.title COLLATE NOCASE,t.id LIMIT ? OFFSET ?").all(...params,...(channelIds?.length?[]:[visibleNameOrder,visibleNameOrder]),limit,offset) as Array<{id:number;title:string;artwork:string;channel_country:string;source_count:number}>;
+  const rows=db.prepare("SELECT t.id,t.kind,t.title,t.artwork,t.channel_country,(SELECT COUNT(*) FROM variants v WHERE v.title_id=t.id AND v.series_parent_id IS NULL) AS source_count FROM titles t WHERE "+filter+" ORDER BY "+ordering+"CASE t.channel_country WHEN 'GB' THEN 0 WHEN 'US' THEN 1 ELSE 2 END, CASE WHEN "+activeEpg+" THEN 0 ELSE 1 END,t.title COLLATE NOCASE,t.id LIMIT ? OFFSET ?").all(...params,limit,offset) as Array<{id:number;title:string;artwork:string;channel_country:string;source_count:number}>;
   return {items:rows.map(row=>{const guide=storedGuide(row.id,48,windowStart,windowEnd);return {...row,artwork:row.artwork||guide.icon,guide};}),total};
 }
 export function dashboardStats():{items:number;channels:number;sources:number}{
