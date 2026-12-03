@@ -852,6 +852,8 @@ function failSource(generation,message,code='unknown') {
   setPlaybackStatus(generation,'Failed',code);
   clearPlaybackRecovery();
   if(state.activeTitle?.kind==='channel') {
+    const attempt=currentPlaybackAttempt();
+    if(attempt) void api(`/api/titles/${state.activeTitle.id}/last-source`,{method:'DELETE',body:{variantId:attempt.variantId}}).catch(()=>{});
     disposeMedia();
     if(state.liveRetryIndex!==state.variantIndex) {
       state.liveRetryIndex=state.variantIndex;

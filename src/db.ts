@@ -1111,6 +1111,11 @@ export function saveLastWorkingChannelVariant(userId:number,titleId:number,varia
   return true;
 }
 
+export function clearLastWorkingChannelVariant(userId:number,titleId:number,variantId:number):void {
+  db.prepare(`DELETE FROM user_channel_sources WHERE user_id=? AND variant_id=? AND variant_id IN
+    (SELECT id FROM variants WHERE title_id=? AND series_parent_id IS NULL)`).run(userId,variantId,titleId);
+}
+
 function migrateEpisodeWatchlist(userId:number):void {
   const savedEpisodes=db.prepare(`SELECT w.title_id FROM watchlist w JOIN titles t ON t.id=w.title_id
     WHERE w.user_id=? AND t.kind='episode' ORDER BY w.added,w.title_id`).all(userId) as Array<{title_id:number}>;
