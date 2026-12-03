@@ -7,6 +7,7 @@ import { canonicalKey, channelCountry, channelGenre, channelKey, cleanTitle, dis
 import { classifyLibraryGenres } from './library-genres.ts';
 import { qualityRank, qualityTier, type QualityPreference, type QualityTier } from './quality.ts';
 import { liveLineupOrder } from './live-lineup-order.ts';
+import { ukSkyLineup } from './live-lineup-template.ts';
 import { secretStore } from './secrets.ts';
 import type { ImportItem, MediaKind, ProviderCategory, ProviderConfig, SourceInput, User } from './model.ts';
 
@@ -565,7 +566,11 @@ export function importBatch(sourceId: number, items: ImportItem[], generation: s
       const country = item.kind === 'channel' ? channelCountry(item.title,item.group,item.region) : '';
       const genre = item.kind === 'channel' ? channelGenre(item.title,item.group||'') : 'Other';
       const existing = item.kind === 'channel' ? channelCandidates.all(identity) as Array<{id:number;channel_country:string}> : [];
-      const compatible = country ? existing.filter(row => !row.channel_country || row.channel_country === country) : existing.filter(row => !row.channel_country);
+      const knownCountries=[...new Set(existing.map(row=>row.channel_country).filter(Boolean))];
+      // An unlabelled provider stream may join a uniquely identified channel across
+      // sources. If the same name exists in multiple countries, keep it ambiguous.
+      const compatible = country ? existing.filter(row => !row.channel_country || row.channel_country === country) :
+        knownCountries.length<=1 ? existing : existing.filter(row => !row.channel_country);
       const matchKey = ['film','series'].includes(item.kind) ? libraryMatchKey(item.title) : '';
       const {imdb,tmdb}=metadataIds(item);
       let titleId: number;
@@ -676,12 +681,17 @@ export function listTitles(kind:BrowseKind,userId:number,query='',view:Catalogue
   migrateEpisodeWatchlist(userId);
   const filter=browseFilter(kind,query,view,country,genre,libraryGenre,collection,userId);
   const joins=browseJoins(view,collection);
-  // Match the user's preferred visible channel titles while ignoring decorative # characters.
-  // Keep the sequence in a bound value rather than expanding a large SQL CASE expression.
-  const lineupOrderValue=kind==='channel' && view!=='favourites' ? liveLineupOrder.map(title=>title.trim().replace(/#/g,'').toLowerCase()).join(',') : '';
-  const lineupPosition=`instr(','||?||',', ','||lower(trim(replace(t.title,'#','')))||',')`;
-  const lineupOrderSql=`CASE WHEN ${lineupPosition}=0 THEN 999999 ELSE ${lineupPosition} END`;
-  const order=kind==='channel' ? `${lineupOrderSql},t.title COLLATE NOCASE,t.id`:
+  // UK channel order comes from the one-time Sky XML template. Match provider XMLTV IDs
+  // first, then exact visible names; XMLTV programme feeds never define or change this order.
+  // Channels outside the template follow afterwards, grouped by the app's category order.
+  const lineupEnabled=kind==='channel' && view!=='favourites';
+  const lineupIdValue=lineupEnabled ? ukSkyLineup.map(channel=>channel.xmltvId.trim().toLowerCase()).join(',') : '';
+  const lineupNameValue=lineupEnabled ? liveLineupOrder.map(title=>title.trim().replace(/#/g,'').toLowerCase()).join(',') : '';
+  const lineupPosition=`COALESCE((SELECT MIN(instr(','||?||',', ','||lower(trim(v.epg_id))||',')) FROM variants v WHERE v.title_id=t.id AND v.epg_id<>'' AND instr(','||?||',', ','||lower(trim(v.epg_id))||',')>0),instr(','||?||',', ','||lower(trim(replace(t.title,'#','')))||','))`;
+  const lineupOrderSql=lineupEnabled ? `CASE WHEN ${lineupPosition}=0 THEN 999999 ELSE ${lineupPosition} END` : '999999';
+  const extraCategoryOrder=lineupEnabled ? `CASE t.live_genre WHEN 'General' THEN 0 WHEN 'Entertainment' THEN 1 WHEN 'Sports' THEN 2 WHEN 'Movies' THEN 3 WHEN 'News' THEN 4 WHEN 'Kids' THEN 5 WHEN 'Documentary' THEN 6 WHEN 'Music' THEN 7 ELSE 8 END` : '8';
+  const lineupParams=lineupEnabled ? [lineupIdValue,lineupIdValue,lineupNameValue] : [];
+  const order=kind==='channel' ? `${lineupOrderSql},${extraCategoryOrder},t.title COLLATE NOCASE,t.id`:
     {title:'t.title COLLATE NOCASE,t.id',year:'(t.year IS NULL),t.year DESC,t.title COLLATE NOCASE,t.id',added:'t.id DESC',activity:'(activity_at IS NULL),activity_at DESC,t.id DESC'}[sort];
   const outerOrder=order;
   // Select the requested page before counting versions or inspecting ROM paths.
@@ -693,7 +703,7 @@ export function listTitles(kind:BrowseKind,userId:number,query='',view:Catalogue
     "(SELECT MIN(v.id) FROM variants v WHERE v.title_id=t.id"+filter.variantFilter+") AS variant_id,"+
     "(SELECT COUNT(*) FROM variants v WHERE v.title_id=t.id"+filter.variantFilter+") AS source_count,"+
     "CASE WHEN t.kind='game' THEN (SELECT v.source_ref FROM variants v WHERE v.title_id=t.id"+filter.variantFilter+" ORDER BY v.id LIMIT 1) END AS game_path "+
-    "FROM selected t ORDER BY "+outerOrder).all(userId,...Array(joins.count).fill(userId),...filter.params,...(lineupOrderValue?[lineupOrderValue,lineupOrderValue]:[]),Math.min(250,Math.max(1,limit)),Math.max(0,offset),...(lineupOrderValue?[lineupOrderValue,lineupOrderValue]:[]));
+    "FROM selected t ORDER BY "+outerOrder).all(userId,...Array(joins.count).fill(userId),...filter.params,...(lineupEnabled?[...lineupParams,...lineupParams]:[]),Math.min(250,Math.max(1,limit)),Math.max(0,offset),...(lineupEnabled?[...lineupParams,...lineupParams]:[]));
 }
 export function countTitles(kind:BrowseKind,userId:number,query='',view:CatalogueView='all',country='',genre='',libraryGenre='',collection?:CollectionSettings):number{
   migrateEpisodeWatchlist(userId);
