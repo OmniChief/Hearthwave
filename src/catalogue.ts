@@ -26,6 +26,12 @@ export function libraryMatchKey(raw: string): string {
     .replace(/[^\p{L}\p{N}]+/gu,' ').trim().slice(0,300);
 }
 
+/** Playlist section labels wrapped in hashes are headings, not playable channels. */
+export function isChannelSectionMarker(raw: string): boolean {
+  const value=raw.trim();
+  return /^#{2,}\s*.+?\s*#{2,}$/.test(value);
+}
+
 const channelQualities = /(?:[\s|:/-]+|^)(?:4K|UHD|FHD|FULL\s*HD|HD|SD|HEVC|H265|H264|1080P|720P|2160P)\s*$/i;
 export function displayChannelTitle(raw: string): string {
   let name = raw.trim().replace(/^(?:(?:\[(?:UK|GB|US|USA|EN|ENGLISH|CA|CANADA)\]|(?:UK|GB|US|USA|EN|ENGLISH|CA|CANADA))\s*[-:|]\s*)+/i,'');

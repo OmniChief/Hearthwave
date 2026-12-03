@@ -1,5 +1,5 @@
 import {db,transaction} from './db.ts';
-import {channelKey,channelCountry,channelGenre,displayChannelTitle} from './catalogue.ts';
+import {channelKey,channelCountry,channelGenre,displayChannelTitle,isChannelSectionMarker} from './catalogue.ts';
 
 export type LineupProgress={phase:'running'|'completed'|'error';stage:string;processed:number;total:number;stations:number;matched:number;unmatched:number;ambiguous:number;error:string};
 type Station={id:number;country:string;name:string;guideId:string;feed:number};
@@ -39,7 +39,7 @@ function choose(stations:Station[],country:string):Station|undefined {
 export async function rebuildLiveLineup(job:LineupProgress,sourceId?:number):Promise<void>{
   const count=Number(db.prepare('SELECT COUNT(*) AS n FROM guide_channels c JOIN guide_feeds f ON f.id=c.feed_id AND f.generation=c.generation').get()?.n||0);
   if(count>60000)throw Error('The combined guides exceed 60,000 stations. Remove unused feeds before rebuilding.');
-  const guides=db.prepare('SELECT c.feed_id,c.channel_id,c.name,c.icon,f.country FROM guide_channels c JOIN guide_feeds f ON f.id=c.feed_id AND f.generation=c.generation ORDER BY f.id,c.channel_id').all() as GuideRow[];
+  const guides=(db.prepare('SELECT c.feed_id,c.channel_id,c.name,c.icon,f.country FROM guide_channels c JOIN guide_feeds f ON f.id=c.feed_id AND f.generation=c.generation ORDER BY f.id,c.channel_id').all() as GuideRow[]).filter(row=>!isChannelSectionMarker(row.name));
   const byId=new Map<string,Station[]>(),byName=new Map<string,Station[]>(),byFeed=new Map<string,Station>(),byKey=new Map<string,Station>();
   const groups=new Map<string,GuideRow[]>();
   for(const row of guides){

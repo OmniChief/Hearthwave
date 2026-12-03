@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { canonicalKey, channelCountry, channelGenre, channelKey, cleanTitle, displayChannelTitle, displayLibraryTitle, libraryMatchKey } from './catalogue.ts';
+import { canonicalKey, channelCountry, channelGenre, channelKey, cleanTitle, displayChannelTitle, displayLibraryTitle, isChannelSectionMarker, libraryMatchKey } from './catalogue.ts';
 import { classifyLibraryGenres } from './library-genres.ts';
 import { qualityRank, qualityTier, type QualityPreference, type QualityTier } from './quality.ts';
 import { liveLineupOrder } from './live-lineup-order.ts';
@@ -531,6 +531,8 @@ function matchedLibraryTitle(item:ImportItem,matchKey:string,imdb:string,tmdb:st
 export function importBatch(sourceId: number, items: ImportItem[], generation: string): void {
   transaction(() => {
     for (const item of items) {
+      // Ignore playlist section headings such as '### UK GENERAL ###'; they are not channels.
+      if (item.kind === 'channel' && isChannelSectionMarker(item.title)) continue;
       const key = canonicalKey(item);
       const name = item.kind === 'channel' ? displayChannelTitle(item.title) : ['film','series'].includes(item.kind) ? displayLibraryTitle(item.title) : cleanTitle(item.title).replace(/^(?:UK|US|USA|EN)\s*[-:|]\s*/i, '').replace(/\s+(?:UHD|FHD|4K|HD|SD|1080P)$/i, '').trim();
       const identity = item.kind === 'channel' ? channelKey(item.title) : '';
@@ -609,6 +611,7 @@ function browseFilter(kind:BrowseKind,query:string,view:CatalogueView,country:st
   const params:Array<string|number>=[];
   if(kind==='library')terms.push("t.kind NOT IN ('channel','game')");
   else if(kind!=='all'){terms.push('t.kind=?');params.push(kind);}
+  terms.push("(t.kind<>'channel' OR trim(t.title) NOT GLOB '#*#')");
   if(query){terms.push("t.title LIKE ? ESCAPE '\\'");params.push('%'+query.replace(/[\\%_]/g,'\\$&')+'%');}
   if(view==='favourites')terms.push('f.title_id IS NOT NULL');
   if(view==='continue')terms.push('p.position_seconds>0');
