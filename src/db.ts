@@ -503,6 +503,8 @@ function mergeChannelTitles(primaryId:number,duplicateIds:number[]):void {
     db.prepare('DELETE FROM progress WHERE title_id=?').run(duplicateId);
     db.prepare('INSERT OR IGNORE INTO watchlist(user_id,title_id,added) SELECT user_id,?,added FROM watchlist WHERE title_id=?').run(primaryId,duplicateId);
     db.prepare('DELETE FROM watchlist WHERE title_id=?').run(duplicateId);
+    db.prepare('INSERT OR IGNORE INTO collection_items(collection_id,title_id,added_at) SELECT collection_id,?,added_at FROM collection_items WHERE title_id=?').run(primaryId,duplicateId);
+    db.prepare('DELETE FROM collection_items WHERE title_id=?').run(duplicateId);
     db.prepare('DELETE FROM titles WHERE id=?').run(duplicateId);
   }
 }
@@ -605,6 +607,25 @@ export function completeImport(sourceId: number, generation: string): void {
 }
 
 db.exec('CREATE TABLE IF NOT EXISTS watchlist(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,title_id INTEGER NOT NULL REFERENCES titles(id) ON DELETE CASCADE,added INTEGER NOT NULL,PRIMARY KEY(user_id,title_id));');
+
+/** Consolidate already-imported provider duplicates on startup as well as on refresh. */
+function consolidateExistingChannelTitles():void {
+  const groups=db.prepare(`SELECT channel_key,channel_country,GROUP_CONCAT(id) AS ids
+    FROM titles WHERE kind='channel' AND channel_key<>'' AND canonical_key NOT LIKE 'channel:epg-station:%'
+      AND trim(title) NOT GLOB '#*#'
+    GROUP BY channel_key,channel_country HAVING COUNT(*)>1`).all() as Array<{channel_key:string;channel_country:string;ids:string}>;
+  transaction(()=>{
+    for(const group of groups){
+      const rows=db.prepare('SELECT id,title FROM titles WHERE id IN ('+group.ids.split(',').map(()=>'?').join(',')+') ORDER BY id')
+        .all(...group.ids.split(',').map(Number)) as Array<{id:number;title:string}>;
+      if(rows.length<2)continue;
+      const preferred=liveLineupOrder.find(name=>channelKey(name)===group.channel_key);
+      const target=rows.find(row=>preferred && row.title.trim().toLowerCase()===preferred.toLowerCase())||rows[0];
+      mergeChannelTitles(target.id,rows.map(row=>row.id));
+    }
+  });
+}
+consolidateExistingChannelTitles();
 export type CatalogueView='all'|'favourites'|'continue'|'watchlist';
 export type CatalogueSort='title'|'year'|'added'|'activity';
 export type SmartRuleKind='all'|'film'|'series'|'episode'|'music'|'photo';
