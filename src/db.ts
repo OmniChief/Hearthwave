@@ -608,24 +608,9 @@ export function completeImport(sourceId: number, generation: string): void {
 
 db.exec('CREATE TABLE IF NOT EXISTS watchlist(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,title_id INTEGER NOT NULL REFERENCES titles(id) ON DELETE CASCADE,added INTEGER NOT NULL,PRIMARY KEY(user_id,title_id));');
 
-/** Consolidate already-imported provider duplicates on startup as well as on refresh. */
-function consolidateExistingChannelTitles():void {
-  const groups=db.prepare(`SELECT channel_key,channel_country,GROUP_CONCAT(id) AS ids
-    FROM titles WHERE kind='channel' AND channel_key<>'' AND canonical_key NOT LIKE 'channel:epg-station:%'
-      AND trim(title) NOT GLOB '#*#'
-    GROUP BY channel_key,channel_country HAVING COUNT(*)>1`).all() as Array<{channel_key:string;channel_country:string;ids:string}>;
-  transaction(()=>{
-    for(const group of groups){
-      const rows=db.prepare('SELECT id,title FROM titles WHERE id IN ('+group.ids.split(',').map(()=>'?').join(',')+') ORDER BY id')
-        .all(...group.ids.split(',').map(Number)) as Array<{id:number;title:string}>;
-      if(rows.length<2)continue;
-      const preferred=liveLineupOrder.find(name=>channelKey(name)===group.channel_key);
-      const target=rows.find(row=>preferred && row.title.trim().toLowerCase()===preferred.toLowerCase())||rows[0];
-      mergeChannelTitles(target.id,rows.map(row=>row.id));
-    }
-  });
-}
-consolidateExistingChannelTitles();
+// Existing duplicate channel identities are merged during provider imports. Do not run
+// a full-catalogue consolidation synchronously at startup: large NAS catalogues can
+// exceed the updater's 60-second health-check window before the HTTP server listens.
 export type CatalogueView='all'|'favourites'|'continue'|'watchlist';
 export type CatalogueSort='title'|'year'|'added'|'activity';
 export type SmartRuleKind='all'|'film'|'series'|'episode'|'music'|'photo';
