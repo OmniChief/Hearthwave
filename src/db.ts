@@ -623,7 +623,7 @@ export function importBatch(sourceId: number, items: ImportItem[], generation: s
       const lineupSiteId = item.kind === 'channel' ? lineupSiteIdForTitle(item.title,country) : '';
       // Use the Sky site_id as a lineup identity; provider IDs stay source-specific and
       // XMLTV IDs remain guide metadata. Region-specific Sky IDs stay separate.
-      const key = lineupSiteId ? `channel:gb:sky:${lineupSiteId}` : canonicalKey(item);
+      const key = lineupSiteId ? `channel:gb:sky:${lineupSiteId}` : item.kind==='channel' ? `channel:${country.toLowerCase()}:name:${identity}` : canonicalKey(item);
       const genre = item.kind === 'channel' ? channelGenre(item.title,item.group||'') : 'Other';
       const identityKeys = lineupSiteId ? (ukSkyNameKeysBySite.get(lineupSiteId)||[identity]) : [identity];
       const existing = item.kind === 'channel' ? (identityKeys.length===1 ? channelCandidates.all(identityKeys[0]) : db.prepare(`SELECT id,channel_country FROM titles WHERE kind='channel' AND canonical_key NOT LIKE 'channel:epg-station:%' AND channel_key IN (${identityKeys.map(()=>'?').join(',')}) LIMIT 500`).all(...identityKeys)) as Array<{id:number;channel_country:string}> : [];
@@ -677,27 +677,82 @@ db.exec('CREATE TABLE IF NOT EXISTS watchlist(user_id INTEGER NOT NULL REFERENCE
 // Reconcile only titles whose normalized names match the supplied UK Sky lineup.
 // This is bounded to lineup aliases and keeps region-specific site IDs separate.
 function reconcileSkyLineupTitles():void {
-  const keys=[...new Set([...ukSkyNameKeysBySite.values()].flat())];
-  const candidates=new Map<string,Array<{id:number;canonical_key:string;source_count:number}>>();
-  for(let i=0;i<keys.length;i+=400) {
-    const batch=keys.slice(i,i+400);
-    const rows=db.prepare(`SELECT t.id,t.canonical_key,t.channel_key,
-      (SELECT COUNT(*) FROM variants v WHERE v.title_id=t.id AND v.series_parent_id IS NULL) AS source_count
-      FROM titles t WHERE t.kind='channel' AND t.channel_country IN ('','GB')
-      AND t.channel_key IN (${batch.map(()=>'?').join(',')})`).all(...batch) as Array<{id:number;canonical_key:string;channel_key:string;source_count:number}>;
-    for(const row of rows) {
-      const siteId=ukSkySiteByNameKey.get(row.channel_key);
-      if(!siteId) continue;
-      const group=candidates.get(siteId)||[];
-      group.push(row);
-      candidates.set(siteId,group);
+  type Parent={id:number;title:string;canonical_key:string;channel_country:string;channel_key:string;group_name:string;artwork:string;live_genre:string};
+  type Variant={variant_id:number;title_id:number;source_name:string;source_country:string;source_artwork:string};
+  const aliasKeys=[...new Set([...ukSkyNameKeysBySite.values()].flat())];
+  const parents=new Map<number,Parent>();
+  const chunks=(values:string[],size:number):string[][]=>{
+    const out:string[][]=[];
+    for(let i=0;i<values.length;i+=size) out.push(values.slice(i,i+size));
+    return out;
+  };
+  for(const batch of chunks(aliasKeys,400)) {
+    const rows=db.prepare(`SELECT id,title,canonical_key,channel_country,channel_key,group_name,artwork,live_genre
+      FROM titles WHERE kind='channel' AND channel_country IN ('','GB')
+      AND channel_key IN (${batch.map(()=>'?').join(',')})`).all(...batch) as Parent[];
+    for(const row of rows) parents.set(row.id,row);
+  }
+  // A previous import may have combined unrelated streams under a shared XMLTV ID.
+  // Inspect each variant's original provider name so that row-level merges don't carry
+  // those streams into the wrong Sky channel.
+  const named=db.prepare(`SELECT t.id AS title_id,lvi.name,lvi.country
+    FROM live_variant_identity lvi JOIN variants v ON v.id=lvi.variant_id
+    JOIN titles t ON t.id=v.title_id
+    WHERE t.kind='channel' AND t.channel_country IN ('','GB') AND v.series_parent_id IS NULL`).all() as Array<{title_id:number;name:string;country:string}>;
+  for(const row of named) {
+    if(lineupSiteIdForTitle(row.name,row.country)) {
+      const parent=db.prepare(`SELECT id,title,canonical_key,channel_country,channel_key,group_name,artwork,live_genre
+        FROM titles WHERE id=?`).get(row.title_id) as Parent|undefined;
+      if(parent) parents.set(parent.id,parent);
     }
   }
+  const parentIds=[...parents.keys()];
+  const variants:Variant[]=[];
+  for(const batch of chunks(parentIds.map(String),400)) {
+    const rows=db.prepare(`SELECT v.id AS variant_id,v.title_id,
+      COALESCE(NULLIF(lvi.name,''),t.title) AS source_name,
+      COALESCE(NULLIF(lvi.country,''),t.channel_country) AS source_country,
+      COALESCE(NULLIF(lvi.artwork,''),t.artwork,'') AS source_artwork
+      FROM variants v JOIN titles t ON t.id=v.title_id
+      LEFT JOIN live_variant_identity lvi ON lvi.variant_id=v.id
+      WHERE v.series_parent_id IS NULL AND v.title_id IN (${batch.map(()=>'?').join(',')})`).all(...batch.map(Number)) as Variant[];
+    variants.push(...rows);
+  }
+  if(!variants.length) return;
+  const targetByGroup=new Map<string,number>();
+  const sourceTargets=new Map<number,Map<number,number>>();
   transaction(()=>{
-    for(const [siteId,rows] of candidates) {
-      if(rows.length<2) continue;
-      rows.sort((a,b)=>Number(b.canonical_key===`channel:gb:sky:${siteId}`)-Number(a.canonical_key===`channel:gb:sky:${siteId}`)||b.source_count-a.source_count||a.id-b.id);
-      mergeChannelTitles(rows[0].id,rows.slice(1).map(row=>row.id));
+    for(const variant of variants) {
+      const parent=parents.get(variant.title_id);
+      if(!parent) continue;
+      const sourceName=variant.source_name||parent.title;
+      const sourceCountry=variant.source_country||parent.channel_country;
+      const siteId=lineupSiteIdForTitle(sourceName,sourceCountry);
+      const name=displayChannelTitle(sourceName)||sourceName;
+      const country=siteId?'GB':sourceCountry;
+      const groupKey=siteId?`channel:gb:sky:${siteId}`:`channel:${country.toLowerCase()}:name:${channelKey(name)}`;
+      let targetId=targetByGroup.get(groupKey);
+      if(!targetId) {
+        const existing=existingKey.get(groupKey) as {id:number}|undefined;
+        if(existing) targetId=existing.id;
+        else {
+          const identityName=siteId?(ukSkyLineup.find(channel=>channel.siteId===siteId)?.name||name):name;
+          targetId=Number((upsertTitle.get(groupKey,'channel',identityName,null,null,null,'',variant.source_artwork||parent.artwork,channelKey(identityName),country,'','',null,null,'','','',parent.live_genre||'Other') as {id:number}).id);
+        }
+        targetByGroup.set(groupKey,targetId);
+      }
+      if(targetId!==variant.title_id) {
+        db.prepare('UPDATE variants SET title_id=? WHERE id=?').run(targetId,variant.variant_id);
+        db.prepare('UPDATE live_variant_identity SET original_title_id=? WHERE variant_id=?').run(targetId,variant.variant_id);
+      }
+      const counts=sourceTargets.get(variant.title_id)||new Map<number,number>();
+      counts.set(targetId,(counts.get(targetId)||0)+1);
+      sourceTargets.set(variant.title_id,counts);
+    }
+    for(const [sourceId,counts] of sourceTargets) {
+      if(Number(db.prepare('SELECT COUNT(*) AS n FROM variants WHERE title_id=? AND series_parent_id IS NULL').get(sourceId)?.n||0)>0) continue;
+      const destination=[...counts].sort((a,b)=>b[1]-a[1])[0]?.[0];
+      if(destination && destination!==sourceId) mergeChannelTitles(destination,[sourceId]);
     }
   });
 }
