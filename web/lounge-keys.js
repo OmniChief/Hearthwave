@@ -425,6 +425,11 @@
     if (!clock) { return; }
     now = new Date().getTime();
     if (display) { display.innerHTML = new Date(now).toLocaleTimeString(); }
+    if (clock.getAttribute('data-auto-now') === 'yes' && now >= Number(clock.getAttribute('data-window-refresh')) * 1000) {
+      clock.setAttribute('data-auto-now', 'reloading');
+      window.location.reload();
+      return;
+    }
     programmes = document.getElementsByTagName('div');
     for (i = 0; i < programmes.length; i++) {
       item = programmes[i];
@@ -518,7 +523,7 @@
     if (guideClock) {
       window.setInterval(updateTvGuideClock, 60000);
       if (guideClock.getAttribute('data-auto-now') === 'yes') {
-        var guideDelay = Number(guideClock.getAttribute('data-window-end')) * 1000 - new Date().getTime() + 1000;
+        var guideDelay = Number(guideClock.getAttribute('data-window-refresh')) * 1000 - new Date().getTime() + 1000;
         if (guideDelay > 0) { window.setTimeout(function () { window.location.reload(); }, guideDelay); }
       }
     }
