@@ -78,6 +78,14 @@ function lineupSiteIdForTitle(title:string,country:string):string {
   if (country && country!=='GB') return '';
   return ukSkySiteByNameKey.get(channelKey(title))||'';
 }
+const skyOneSiteId=ukSkyLineup.find(channel=>channel.name==='Sky1')?.siteId||'';
+function lineupSiteIdForProviderChannel(title:string,country:string,group=''):string {
+  const siteId=lineupSiteIdForTitle(title,country);
+  // A provider categorizing a purported Sky One stream as Movies/Sky Cinema is
+  // strong evidence that its source belongs to a cinema channel, not Sky One.
+  if(siteId===skyOneSiteId && /\\b(?:MOVIES?|CINEMA|FILMS?)\\b/i.test(group)) return '';
+  return siteId;
+}
 
 
 const packageRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -632,7 +640,7 @@ export function importBatch(sourceId: number, items: ImportItem[], generation: s
       const name = item.kind === 'channel' ? displayChannelTitle(item.title) : ['film','series'].includes(item.kind) ? displayLibraryTitle(item.title) : cleanTitle(item.title).replace(/^(?:UK|US|USA|EN)\s*[-:|]\s*/i, '').replace(/\s+(?:UHD|FHD|4K|HD|SD|1080P)$/i, '').trim();
       const identity = item.kind === 'channel' ? channelKey(item.title) : '';
       const country = item.kind === 'channel' ? channelCountry(item.title,item.group,item.region) : '';
-      const lineupSiteId = item.kind === 'channel' ? lineupSiteIdForTitle(item.title,country) : '';
+      const lineupSiteId = item.kind === 'channel' ? lineupSiteIdForProviderChannel(item.title,country,item.group||'') : '';
       // Use the Sky site_id as a lineup identity; provider IDs stay source-specific and
       // XMLTV IDs remain guide metadata. Region-specific Sky IDs stay separate.
       const key = lineupSiteId ? `channel:gb:sky:${lineupSiteId}` : item.kind==='channel' ? `channel:${country.toLowerCase()}:name:${identity}` : canonicalKey(item);
@@ -690,7 +698,7 @@ db.exec('CREATE TABLE IF NOT EXISTS watchlist(user_id INTEGER NOT NULL REFERENCE
 // This is bounded to lineup aliases and keeps region-specific site IDs separate.
 function reconcileSkyLineupTitles():void {
   type Parent={id:number;title:string;canonical_key:string;channel_country:string;channel_key:string;group_name:string;artwork:string;live_genre:string};
-  type Variant={variant_id:number;title_id:number;source_name:string;source_country:string;source_artwork:string};
+  type Variant={variant_id:number;title_id:number;source_name:string;source_country:string;source_artwork:string;source_group:string};
   const aliasKeys=[...new Set([...ukSkyNameKeysBySite.values()].flat())];
   const parents=new Map<number,Parent>();
   const chunks=(values:string[],size:number):string[][]=>{
@@ -724,7 +732,7 @@ function reconcileSkyLineupTitles():void {
     const rows=db.prepare(`SELECT v.id AS variant_id,v.title_id,
       COALESCE(NULLIF(lvi.name,''),t.title) AS source_name,
       COALESCE(NULLIF(lvi.country,''),t.channel_country) AS source_country,
-      COALESCE(NULLIF(lvi.artwork,''),t.artwork,'') AS source_artwork
+      COALESCE(NULLIF(lvi.artwork,''),t.artwork,'') AS source_artwork,v.group_name AS source_group
       FROM variants v JOIN titles t ON t.id=v.title_id
       LEFT JOIN live_variant_identity lvi ON lvi.variant_id=v.id
       WHERE v.series_parent_id IS NULL AND v.title_id IN (${batch.map(()=>'?').join(',')})`).all(...batch.map(Number)) as Variant[];
@@ -739,7 +747,7 @@ function reconcileSkyLineupTitles():void {
       if(!parent) continue;
       const sourceName=variant.source_name||parent.title;
       const sourceCountry=variant.source_country||parent.channel_country;
-      const siteId=lineupSiteIdForTitle(sourceName,sourceCountry);
+      const siteId=lineupSiteIdForProviderChannel(sourceName,sourceCountry,variant.source_group);
       const name=displayChannelTitle(sourceName)||sourceName;
       const country=siteId?'GB':sourceCountry;
       const groupKey=siteId?`channel:gb:sky:${siteId}`:`channel:${country.toLowerCase()}:name:${channelKey(name)}`;
