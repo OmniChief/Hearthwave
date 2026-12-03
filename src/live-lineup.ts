@@ -116,9 +116,13 @@ export async function rebuildLiveLineup(job:LineupProgress,sourceId?:number):Pro
         const matches=compatible(exact,country);
         // A conflicting exact ID must never be overridden by a fuzzy name.
         const station=manual||(exact.length?choose(exact,country):named);
-        let target=row.title_id;
+        // Keep the provider/template channel as the catalogue identity. XMLTV is
+        // attached as guide metadata; it must not replace the channel or its position.
+        let target=row.original_title_id||row.title_id;
         if(station){
-          target=station.id;job.matched++;fillGenre.run(row.live_genre,target,row.live_genre);
+          link.run(target,station.feed,station.guideId);
+          addFav.run(target,row.title_id);
+          job.matched++;fillGenre.run(row.live_genre,target,row.live_genre);
         }else{
           job.unmatched++;if((exact.length&&!matches.length)||matches.length>1||(!exact.length&&compatible(names,country).length>1))job.ambiguous++;
           // Old provider identity is retained unless it was an EPG station. Distinct
