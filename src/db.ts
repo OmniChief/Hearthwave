@@ -947,15 +947,7 @@ export function libraryGenreCounts(kind:'library'|'film'|'series',userId:number,
     .all(...Array(joins.count).fill(userId),...filter.params) as Array<{name:string;count:number}>;
 }
 export function channelGenreCounts(country='',query='',userId=0,view:CatalogueView='all'):Array<{name:string;count:number}> {
-  const search=`%${query.replace(/[\\%_]/g,'\\export function channelGenreCounts(country='',query='',userId=0,view:CatalogueView='all'):Array<{name:string;count:number}> {
   const search=`%${query.replace(/[\\%_]/g,'\\$&')}%`;
-  return db.prepare(`SELECT t.live_genre AS name,COUNT(*) AS count FROM titles t
-    WHERE t.kind='channel' AND t.title LIKE ? ESCAPE '\\'
-      AND (?<>'favourites' OR EXISTS(SELECT 1 FROM favourites f WHERE f.user_id=? AND f.title_id=t.id))
-      AND (?='' OR (?='other' AND t.channel_country NOT IN ('GB','US')) OR t.channel_country=?)
-      AND EXISTS (SELECT 1 FROM variants v WHERE v.title_id=t.id AND v.series_parent_id IS NULL)
-    GROUP BY t.live_genre`).all(search,view,userId,country,country,country) as Array<{name:string;count:number}>;
-}')}%`;
   const where=`t.kind='channel' AND t.title LIKE ? ESCAPE '\\'
       AND (?<>'favourites' OR EXISTS(SELECT 1 FROM favourites f WHERE f.user_id=? AND f.title_id=t.id))
       AND (?='' OR (?='other' AND t.channel_country NOT IN ('GB','US')) OR t.channel_country=?)
