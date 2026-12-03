@@ -272,21 +272,23 @@ class StalkerClient {
     try { profiles.unshift(await this.call('account_info','get_main_info')); }
     catch(error) { if(error instanceof ProviderError&&error.status===429)throw error; }
     // Some Stalker implementations expose expiry as account_info.phone (already formatted for display).
-    const keys=new Set(['expire_billing_date','expires','expire_date','exp_date','expiry','expiry_date','expiration','expiration_date','expires_at','valid_until','end_date','account_expiry','phone']);
+    const keys=new Set(['expire_billing_date','expires','expire_date','exp_date','exp','expiry','expiry_date','expiration','expiration_date','expires_at','valid_until','valid_till','validity','end_date','end_time','account_expiry','phone']);
+    const phoneDate=/(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?:[ T,]+\d{1,2}:\d{2}(?:\s*[AP]M)?)?|\d{1,2}[./-]\d{1,2}[./-]\d{2,4}(?:[ T,]+\d{1,2}:\d{2}(?:\s*[AP]M)?)?|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}(?:[ ,]+\d{1,2}:\d{2}(?:\s*[AP]M)?)?|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}(?:[ ,]+\d{1,2}:\d{2}(?:\s*[AP]M)?)?)/i;
     for(const root of profiles){
       const queue:Array<{value:unknown;depth:number}>=[{value:root,depth:0}];
       while(queue.length){
         const current=queue.shift()!;
         if(!current.value||typeof current.value!=='object'||current.depth>3)continue;
         for(const [key,value] of Object.entries(current.value as Entry)){
-          if(keys.has(key.toLowerCase())&&value!=null&&typeof value!=='object'){
+          const normalizedKey=key.toLowerCase(),expiryKey=keys.has(normalizedKey)||/(?:expir|expiry|valid(?:_until|_till|_to|ity)?|end[_-]?(?:date|time))/i.test(normalizedKey);
+          if(expiryKey&&value!=null&&typeof value!=='object'){
             const raw=field(value).trim();if(!raw)continue;
-            if(key.toLowerCase()==='phone'&&!/^(?:(?:unlimited|never|no expiry|no expiration)|\d{4}-\d{2}-\d{2}(?:[ T].*)?|\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4})/i.test(raw))continue;
             if(/^(?:unlimited|never|no expiry|no expiration)$/i.test(raw)){fallback='No expiry set';continue;}
-            if(/^(?:0{4}-0{2}-0{2}(?:[ T]0{2}:0{2}:0{2})?|0{8}|0+)$/.test(raw)){fallback='No expiry set';continue;}
-            if(/^\d{10,13}$/.test(raw)){const n=Number(raw),date=new Date(raw.length===13?n:n*1000);if(Number.isFinite(date.getTime()))return date.toISOString();}
-            const parsed=Date.parse(raw);if(Number.isFinite(parsed))return new Date(parsed).toISOString();
-            if(raw.length<=80&&fallback===null)fallback=raw;
+            const candidate=normalizedKey==='phone'?(phoneDate.exec(raw)?.[0]||''):raw;if(!candidate)continue;
+            if(/^(?:0{4}-0{2}-0{2}(?:[ T]0{2}:0{2}:0{2})?|0{8}|0+)$/.test(candidate)){fallback='No expiry set';continue;}
+            if(/^\d{10,13}$/.test(candidate)){const n=Number(candidate),date=new Date(candidate.length===13?n:n*1000);if(Number.isFinite(date.getTime()))return date.toISOString();}
+            const parsed=Date.parse(candidate);if(Number.isFinite(parsed))return new Date(parsed).toISOString();
+            if(candidate.length<=80&&fallback===null)fallback=candidate;
           }
           if(value&&typeof value==='object')queue.push({value,depth:current.depth+1});
         }
