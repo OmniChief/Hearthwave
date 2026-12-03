@@ -101,7 +101,7 @@ const secrets = secretStore(dataDir);
 export const db = new DatabaseSync(join(dataDir, 'hearthwave.sqlite'), { enableForeignKeyConstraints: true });
 db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000; PRAGMA synchronous = NORMAL;');
 const schemaVersion = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-if (schemaVersion > 13) throw new Error(`Database schema ${schemaVersion} requires a newer Hearthwave version.`);
+if (schemaVersion > 14) throw new Error(`Database schema ${schemaVersion} requires a newer Hearthwave version.`);
 db.exec(`
   CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -375,6 +375,20 @@ if (schemaVersion < 13) {
     ALTER TABLE favourites ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
     UPDATE favourites SET position=(SELECT COUNT(*)-1 FROM favourites earlier WHERE earlier.user_id=favourites.user_id AND earlier.title_id<=favourites.title_id);
     PRAGMA user_version = 13;
+    COMMIT;
+  `);
+}
+if (schemaVersion < 14) {
+  db.exec(`
+    BEGIN IMMEDIATE;
+    CREATE TABLE user_channel_sources (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      variant_id INTEGER NOT NULL REFERENCES variants(id) ON DELETE CASCADE,
+      played_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY(user_id,variant_id)
+    );
+    CREATE INDEX user_channel_sources_recent ON user_channel_sources(user_id,played_at DESC);
+    PRAGMA user_version = 14;
     COMMIT;
   `);
 }
@@ -1074,6 +1088,27 @@ export function getVariant(id: number): VariantRow | undefined {
   if (!variant) return undefined;
   const tier=qualityTier(variant.quality,variant.source_type==='folder'?`${variant.group_name} ${variant.source_ref}`:variant.group_name);
   return { ...variant, quality_tier:tier,quality_rank:qualityRank(tier),url: secrets.open(variant.url), source_location: secrets.open(variant.source_location) };
+}
+
+export function getLastWorkingChannelVariant(userId:number,titleId:number):number|null {
+  const row=db.prepare(`SELECT ucs.variant_id FROM user_channel_sources ucs
+    JOIN variants v ON v.id=ucs.variant_id JOIN titles t ON t.id=v.title_id
+    WHERE ucs.user_id=? AND t.id=? AND t.kind='channel' AND v.series_parent_id IS NULL
+    ORDER BY ucs.played_at DESC LIMIT 1`).get(userId,titleId) as {variant_id:number}|undefined;
+  return row?.variant_id??null;
+}
+
+export function saveLastWorkingChannelVariant(userId:number,titleId:number,variantId:number):boolean {
+  const variant=db.prepare(`SELECT v.id FROM variants v JOIN titles t ON t.id=v.title_id
+    WHERE v.id=? AND v.title_id=? AND v.series_parent_id IS NULL AND t.kind='channel'`).get(variantId,titleId);
+  if(!variant) return false;
+  transaction(()=>{
+    db.prepare(`DELETE FROM user_channel_sources WHERE user_id=? AND variant_id IN
+      (SELECT id FROM variants WHERE title_id=? AND series_parent_id IS NULL)`).run(userId,titleId);
+    db.prepare('INSERT INTO user_channel_sources(user_id,variant_id,played_at) VALUES (?,?,CURRENT_TIMESTAMP)')
+      .run(userId,variantId);
+  });
+  return true;
 }
 
 function migrateEpisodeWatchlist(userId:number):void {

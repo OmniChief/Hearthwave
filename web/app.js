@@ -730,7 +730,7 @@ async function startPlayback(titleId,preferredId=null,roomPosition=null,debug=fa
   const request=++state.playbackRequest;
   const result = await api(`/api/titles/${titleId}/variants`);
   if(request!==state.playbackRequest) return;
-  const playable = orderPlaybackVariants(result.variants.filter(variant => variant.playable && (variant.url || variant.resolve) && (!debug || variant.type==='stalker')),state.qualityPreference,preferredId);
+  const playable = orderPlaybackVariants(result.variants.filter(variant => variant.playable && (variant.url || variant.resolve) && (!debug || variant.type==='stalker')),state.qualityPreference,preferredId??result.preferredVariantId??null);
   if (!playable.length) throw new Error('There is no playable stream for this title yet.');
   const title = state.items.find(item => Number(item.id) === Number(titleId)) || (await api(`/api/titles/${titleId}`)).title;
   if(request!==state.playbackRequest) return;
@@ -1567,7 +1567,14 @@ for(const media of [$('#player'),$('#music-player')]) {
     if(!active()) return;
     if(failedPlaybackGeneration===state.playbackGeneration) failedPlaybackGeneration=-1;
     state.playbackStarted=true;
-    if(state.activeTitle?.kind==='channel') state.liveRetryIndex=-1;
+    if(state.activeTitle?.kind==='channel') {
+      state.liveRetryIndex=-1;
+      const attempt=currentPlaybackAttempt();
+      if(attempt&&!attempt.lastWorkingSaved) {
+        attempt.lastWorkingSaved=true;
+        void api(`/api/titles/${state.activeTitle.id}/last-source`,{method:'POST',body:{variantId:attempt.variantId}}).catch(()=>{});
+      }
+    }
     clearPlaybackRecovery();
     $('#player-message').textContent='';
     setPlaybackStatus(state.playbackGeneration,'Playing');

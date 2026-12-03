@@ -14,7 +14,7 @@ import { libraryGenres } from './library-genres.ts';
 import { qualityPreferences, type QualityPreference } from './quality.ts';
 import { BackupError, backupBusy, streamBackup } from './backup.ts';
 import { UpdateError, checkForUpdate, startUpdate, updateStatus } from './updater.ts';
-import { abortGuideImport, addGuideFeed, addSource, channelGenreCounts, completeImport, countTitles, createCollection, createSmartCollection, createUser, dashboardStats, dataDir, db, deleteCollection, deleteGuideFeed, deleteSource, enrichTitleMetadata, findUser, getGuideFeed, getGuideMapping, getSource, getTitle, getTitleDetail, getUserPreferences, getVariant, guideGrid, hasUsers, importBatch, libraryGenreCounts, listCategories, listCollections, listGuideFeeds, listSeriesEpisodes, liveSourceCounts, listSources, listTitles, listVariants, loadSession, ownedCollection, publicGuideFeed, publicSource, publicUsers, removeGuideMapping, removeSession, renameCollection, replaceSeriesEpisodes, saveCategories, clearSourceLiveChannels, saveGuideMapping, saveProgress, saveSession, searchGuideChannels, selectCategories, setCollectionMembership, setFavourite, moveFavourite, setFavouritePosition, setWatchlisted, setGuideStatus, setSourceStatus, setUserPreferences, storedGuide, titleExists, updateSmartCollectionRules, type GuideFeed, type SmartRules, type SourceRow } from './db.ts';
+import { abortGuideImport, addGuideFeed, addSource, channelGenreCounts, completeImport, countTitles, createCollection, createSmartCollection, createUser, dashboardStats, dataDir, db, deleteCollection, deleteGuideFeed, deleteSource, enrichTitleMetadata, findUser, getGuideFeed, getGuideMapping, getLastWorkingChannelVariant, getSource, getTitle, getTitleDetail, getUserPreferences, getVariant, guideGrid, hasUsers, importBatch, libraryGenreCounts, listCategories, listCollections, listGuideFeeds, listSeriesEpisodes, liveSourceCounts, listSources, listTitles, listVariants, loadSession, ownedCollection, publicGuideFeed, publicSource, publicUsers, removeGuideMapping, removeSession, renameCollection, replaceSeriesEpisodes, saveCategories, clearSourceLiveChannels, saveGuideMapping, saveLastWorkingChannelVariant, saveProgress, saveSession, searchGuideChannels, selectCategories, setCollectionMembership, setFavourite, moveFavourite, setFavouritePosition, setWatchlisted, setGuideStatus, setSourceStatus, setUserPreferences, storedGuide, titleExists, updateSmartCollectionRules, type GuideFeed, type SmartRules, type SourceRow } from './db.ts';
 import { discoverProvider, discoverSeriesEpisodes, fetchTitleMetadata, importProvider, providerGuide, resolveProviderStream, debugStalkerStream, compareStalkerMediaRequests, type ProviderScanProgress } from './adapters/providers.ts';
 import { importXmltv } from './guide.ts';
 import { localSubtitles, subtitleVtt } from './subtitles.ts';
@@ -959,12 +959,21 @@ async function dispatchApi(req:IncomingMessage,res:ServerResponse,url:URL,body:B
   if (variantMatch && method === 'GET') {
     const titleId = positiveId(variantMatch[1]);
     if (!titleExists(titleId)) throw new HttpError(404, 'Title not found.');
-    return send(res, 200, { variants: listVariants(titleId).map(v => ({
+    return send(res, 200, { preferredVariantId:getLastWorkingChannelVariant(current.user.id,titleId),variants: listVariants(titleId).map(v => ({
       id: v.id, sourceId:v.source_id, name: v.source_name, quality: v.quality, qualityTier:v.quality_tier, qualityRank:v.quality_rank, group:v.group_name, type: v.source_type,
       playable:!v.url.startsWith('xtream-series:') && !v.url.startsWith('stalker-series:'),
       resolve:v.source_type === 'stalker' && v.url.startsWith('stalker:'),
       url:v.source_type === 'folder' ? `/api/media/${v.id}/file` : v.source_type === 'stalker' ? null : v.url.startsWith('xtream-series:') ? null : v.url,
     })) });
+  }
+  const lastSourceMatch=/^\/api\/titles\/(\d+)\/last-source$/.exec(path);
+  if(lastSourceMatch && method==='POST') {
+    requireWrite(req);
+    const titleId=positiveId(lastSourceMatch[1]);
+    const input=await body(req);
+    const variantId=positiveId(String(input.variantId||''));
+    if(!saveLastWorkingChannelVariant(current.user.id,titleId,variantId)) throw new HttpError(400,'That connection is not an available source for this channel.');
+    return send(res,200,{ok:true});
   }
   const resolveMatch = /^\/api\/variants\/(\d+)\/(resolve|check-playback|debug-playback|debug-headers)$/.exec(path);
   if (resolveMatch && method === 'POST') {
