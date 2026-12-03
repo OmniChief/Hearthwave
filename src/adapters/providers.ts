@@ -261,6 +261,31 @@ class StalkerClient {
       return this.request(type,action,params,this.token);
     }
   }
+  async accountExpiry():Promise<string|null> {
+    const cfg=this.source.config;
+    const profile=await this.call('stb','get_profile',{
+      hd:1,stb_type:'MAG250',sn:cfg.serial||'',device_id:cfg.deviceId||'',device_id2:cfg.deviceId2||'',
+      auth_second_step:1,image_version:218,hw_version:'1.7-BD-00',num_banks:2,client_type:'STB',video_out:'hdmi',
+      not_valid_token:0,ver:'ImageDescription: 0.2.18-r14-pub-250; PORTAL version: 5.5.0; API Version: JS API version: 328; STB API version: 134; Player Engine version: 0x58c',
+    });
+    const keys=new Set(['expire_billing_date','expires','expire_date','exp_date','expiry','expiry_date','expiration','expiration_date','expires_at','valid_until','end_date','account_expiry']);
+    const queue:Array<{value:unknown;depth:number}>=[{value:profile,depth:0}];
+    while(queue.length){
+      const current=queue.shift()!;
+      if(!current.value||typeof current.value!=='object'||current.depth>3)continue;
+      for(const [key,value] of Object.entries(current.value as Entry)){
+        if(keys.has(key.toLowerCase())&&value!=null&&typeof value!=='object'){
+          const raw=field(value).trim();if(!raw)continue;
+          if(/^(?:unlimited|never|no expiry|no expiration)$/i.test(raw))return 'Unlimited';
+          if(/^\d{10,13}$/.test(raw)){const n=Number(raw),date=new Date(raw.length===13?n:n*1000);if(Number.isFinite(date.getTime()))return date.toISOString();}
+          const parsed=Date.parse(raw);if(Number.isFinite(parsed))return new Date(parsed).toISOString();
+          if(raw.length<=80)return raw;
+        }
+        if(value&&typeof value==='object')queue.push({value,depth:current.depth+1});
+      }
+    }
+    return null;
+  }
   /** Used only in the admin header comparison. Never send credentials to a different origin. */
   diagnosticDeviceHeaders():{origin:string;headers:Record<string,string>} {
     return {origin:new URL(this.endpoint).origin,headers:{'User-Agent':magAgent,'X-User-Agent':'Model: MAG250; Link: Ethernet',Referer:this.endpoint.replace(/\/(?:server\/load|portal)\.php$/,'/c/'),Cookie:'mac='+encodeURIComponent(this.source.config.mac||'')+'; stb_lang=en; timezone=GMT',...(this.token?{Authorization:'Bearer '+this.token}:{})}};
@@ -340,6 +365,11 @@ export async function discoverProvider(source: SourceRow): Promise<Category[]> {
     }
   } else throw new ProviderError('This source does not have provider categories.',400);
   return discovered.slice(0,3000);
+}
+
+export async function stalkerAccountExpiry(source:SourceRow):Promise<string|null> {
+  if(source.type!=='stalker')throw new ProviderError('Account expiry is only available for Stalker portals.',400);
+  return stalkerPlaybackClient(source).accountExpiry();
 }
 
 // Some Xtream implementations wrap lists in data/items/results instead of returning a bare array.

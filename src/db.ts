@@ -101,7 +101,7 @@ const secrets = secretStore(dataDir);
 export const db = new DatabaseSync(join(dataDir, 'hearthwave.sqlite'), { enableForeignKeyConstraints: true });
 db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000; PRAGMA synchronous = NORMAL;');
 const schemaVersion = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-if (schemaVersion > 15) throw new Error(`Database schema ${schemaVersion} requires a newer Hearthwave version.`);
+if (schemaVersion > 16) throw new Error(`Database schema ${schemaVersion} requires a newer Hearthwave version.`);
 db.exec(`
   CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -406,6 +406,15 @@ if (schemaVersion < 15) {
     COMMIT;
   `);
 }
+if (schemaVersion < 16) {
+  db.exec(`
+    BEGIN IMMEDIATE;
+    ALTER TABLE sources ADD COLUMN provider_expiry TEXT NOT NULL DEFAULT '';
+    ALTER TABLE sources ADD COLUMN provider_expiry_checked_at TEXT NOT NULL DEFAULT '';
+    PRAGMA user_version = 16;
+    COMMIT;
+  `);
+}
 db.prepare("UPDATE sources SET status='interrupted',last_error='Previous source operation was interrupted; run it again.' WHERE status IN ('scanning','discovering','cancelling')").run();
 db.prepare("UPDATE guide_feeds SET status='interrupted',last_error='Previous guide import was interrupted; import again.' WHERE status='importing'").run();
 
@@ -458,19 +467,23 @@ export function removeSession(hash: string): void {
   db.prepare('DELETE FROM sessions WHERE token_hash=?').run(hash);
 }
 
-export interface SourceRow { id: number; name: string; type: SourceInput['type']; location: string; config: ProviderConfig; status: string; last_import: string | null; last_error: string | null }
+export interface SourceRow { id: number; name: string; type: SourceInput['type']; location: string; config: ProviderConfig; status: string; last_import: string | null; last_error: string | null; provider_expiry:string; provider_expiry_checked_at:string }
 
 function unpackSource(source: Omit<SourceRow, 'config'> & { config: string }): SourceRow {
   return { ...source, location: secrets.open(source.location), config: JSON.parse(secrets.open(source.config || '{}')) as ProviderConfig };
 }
 
 export function listSources(): SourceRow[] {
-  return (db.prepare('SELECT id,name,type,location,config,status,last_import,last_error FROM sources ORDER BY id').all() as unknown as Array<Omit<SourceRow,'config'> & { config: string }>).map(unpackSource);
+  return (db.prepare('SELECT id,name,type,location,config,status,last_import,last_error,provider_expiry,provider_expiry_checked_at FROM sources ORDER BY id').all() as unknown as Array<Omit<SourceRow,'config'> & { config: string }>).map(unpackSource);
 }
 
 export function getSource(id: number): SourceRow | undefined {
-  const source = db.prepare('SELECT id,name,type,location,config,status,last_import,last_error FROM sources WHERE id=?').get(id) as (Omit<SourceRow,'config'> & { config: string }) | undefined;
+  const source = db.prepare('SELECT id,name,type,location,config,status,last_import,last_error,provider_expiry,provider_expiry_checked_at FROM sources WHERE id=?').get(id) as (Omit<SourceRow,'config'> & { config: string }) | undefined;
   return source ? unpackSource(source) : undefined;
+}
+
+export function saveSourceExpiry(id:number,expiry:string,checkedAt:string):void {
+  db.prepare('UPDATE sources SET provider_expiry=?,provider_expiry_checked_at=? WHERE id=?').run(expiry,checkedAt,id);
 }
 
 export function addSource(input: SourceInput): SourceRow {

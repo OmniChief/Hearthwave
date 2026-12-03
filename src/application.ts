@@ -14,8 +14,8 @@ import { libraryGenres } from './library-genres.ts';
 import { qualityPreferences, type QualityPreference } from './quality.ts';
 import { BackupError, backupBusy, streamBackup } from './backup.ts';
 import { UpdateError, checkForUpdate, startUpdate, updateStatus } from './updater.ts';
-import { abortGuideImport, addGuideFeed, addSource, channelGenreCounts, completeImport, countTitles, createCollection, createSmartCollection, createUser, dashboardStats, dataDir, db, deleteCollection, deleteGuideFeed, deleteSource, enrichTitleMetadata, findUser, getGuideFeed, getGuideMapping, getLastWorkingChannelVariant, getSource, getTitle, getTitleDetail, getUserPreferences, getVariant, guideGrid, hasUsers, importBatch, libraryGenreCounts, listCategories, listCollections, listGuideFeeds, listSeriesEpisodes, liveSourceCounts, listSources, listTitles, listVariants, loadSession, ownedCollection, publicGuideFeed, publicSource, publicUsers, removeGuideMapping, removeSession, renameCollection, replaceSeriesEpisodes, saveCategories, clearSourceLiveChannels, saveGuideMapping, clearLastWorkingChannelVariant, saveLastWorkingChannelVariant, saveProgress, saveSession, searchGuideChannels, selectCategories, setCollectionMembership, setFavourite, moveFavourite, setFavouritePosition, setWatchlisted, setGuideStatus, setSourceStatus, setUserPreferences, storedGuide, titleExists, updateSmartCollectionRules, type GuideFeed, type SmartRules, type SourceRow } from './db.ts';
-import { discoverProvider, discoverSeriesEpisodes, fetchTitleMetadata, importProvider, providerGuide, resolveProviderStream, debugStalkerStream, compareStalkerMediaRequests, type ProviderScanProgress } from './adapters/providers.ts';
+import { abortGuideImport, addGuideFeed, addSource, channelGenreCounts, completeImport, countTitles, createCollection, createSmartCollection, createUser, dashboardStats, dataDir, db, deleteCollection, deleteGuideFeed, deleteSource, enrichTitleMetadata, findUser, getGuideFeed, getGuideMapping, getLastWorkingChannelVariant, getSource, getTitle, getTitleDetail, getUserPreferences, getVariant, guideGrid, hasUsers, importBatch, libraryGenreCounts, listCategories, listCollections, listGuideFeeds, listSeriesEpisodes, liveSourceCounts, listSources, listTitles, listVariants, loadSession, ownedCollection, publicGuideFeed, publicSource, publicUsers, removeGuideMapping, removeSession, renameCollection, replaceSeriesEpisodes, saveCategories, clearSourceLiveChannels, saveGuideMapping, clearLastWorkingChannelVariant, saveLastWorkingChannelVariant, saveProgress, saveSession, saveSourceExpiry, searchGuideChannels, selectCategories, setCollectionMembership, setFavourite, moveFavourite, setFavouritePosition, setWatchlisted, setGuideStatus, setSourceStatus, setUserPreferences, storedGuide, titleExists, updateSmartCollectionRules, type GuideFeed, type SmartRules, type SourceRow } from './db.ts';
+import { discoverProvider, discoverSeriesEpisodes, fetchTitleMetadata, importProvider, providerGuide, resolveProviderStream, debugStalkerStream, compareStalkerMediaRequests, stalkerAccountExpiry, type ProviderScanProgress } from './adapters/providers.ts';
 import { importXmltv } from './guide.ts';
 import { localSubtitles, subtitleVtt } from './subtitles.ts';
 import { checkMediaResponse, inspectMediaHeaders, fetchM3u, ProviderError, validateProviderUrl } from './adapters/network.ts';
@@ -665,11 +665,19 @@ async function dispatchApi(req:IncomingMessage,res:ServerResponse,url:URL,body:B
     }
     return send(res, 201, { source: safelyPublicSource(getSource(source.id)!) });
   }
-  const sourceMatch = /^\/api\/sources\/(\d+)(?:\/(import|scan|discover|categories|cancel))?$/.exec(path);
+  const sourceMatch = /^\/api\/sources\/(\d+)(?:\/(import|scan|discover|categories|cancel|expiry))?$/.exec(path);
   if (sourceMatch) {
     const id = positiveId(sourceMatch[1]);
     const source = getSource(id);
     if (!source) throw new HttpError(404, 'Source not found.');
+    if (method === 'POST' && sourceMatch[2] === 'expiry') {
+      requireWrite(req,true);
+      if (source.type !== 'stalker') throw new HttpError(400,'Only Stalker portals provide account expiry details.');
+      if (inProgress.has(id)) throw new HttpError(409,'Wait for the active portal scan to finish before checking expiry.');
+      const expiry=await stalkerAccountExpiry(source),checkedAt=new Date().toISOString();
+      saveSourceExpiry(id,expiry||'',checkedAt);
+      return send(res,200,{expiry,checkedAt});
+    }
     if (method === 'DELETE' && !sourceMatch[2]) {
       requireWrite(req, true);
       if (inProgress.has(id)||lineupJob?.phase==='running') throw new HttpError(409, 'Wait for the scan or lineup rebuild to finish before removing the source.');
@@ -1111,7 +1119,7 @@ const server = createServer(async (req, res) => {
             const identity=requireUser(req);
             const target=new URL(path,'http://localhost');
             // Only the fixed JSON endpoints used by the server-rendered forms are eligible.
-            const allowed=/^\/api\/(?:requests(?:\/\d+(?:\/matches)?)?|space\/events(?:\/\d+)?|space\/files(?:\/\d+(?:\/share(?:\/\d+)?)?)?|community\/(?:friends(?:\/\d+)?|reviews(?:\/\d+)?|titles|rooms(?:\/\d+(?:\/(?:chat|invite|sync))?)?|rooms\/titles)|collections(?:\/\d+(?:\/rules)?)?|jobs(?:\/workers(?:\/\d+)?|\/\d+)?|sources(?:\/\d+(?:\/(?:scan|discover|categories|cancel))?)?|guide\/feeds(?:\/\d+(?:\/import)?)?|users|system\/(?:status|activity|live-lineup|metadata(?:\/cancel)?|update\/(?:check|status|install))|titles\/\d+\/(?:metadata\/refresh|guide(?:\/mapping)?)|guide\/channels)$/;
+            const allowed=/^\/api\/(?:requests(?:\/\d+(?:\/matches)?)?|space\/events(?:\/\d+)?|space\/files(?:\/\d+(?:\/share(?:\/\d+)?)?)?|community\/(?:friends(?:\/\d+)?|reviews(?:\/\d+)?|titles|rooms(?:\/\d+(?:\/(?:chat|invite|sync))?)?|rooms\/titles)|collections(?:\/\d+(?:\/rules)?)?|jobs(?:\/workers(?:\/\d+)?|\/\d+)?|sources(?:\/\d+(?:\/(?:scan|discover|categories|cancel|expiry))?)?|guide\/feeds(?:\/\d+(?:\/import)?)?|users|system\/(?:status|activity|live-lineup|metadata(?:\/cancel)?|update\/(?:check|status|install))|titles\/\d+\/(?:metadata\/refresh|guide(?:\/mapping)?)|guide\/channels)$/;
             if(target.origin!=='http://localhost'||!allowed.test(target.pathname)||!['GET','POST','PATCH','DELETE'].includes(method))throw new HttpError(400,'Unsupported television operation.');
             const adapted=Object.create(req) as IncomingMessage;
             Object.defineProperties(adapted,{method:{value:method},headers:{value:{...req.headers,'x-csrf-token':identity.csrf}}});
