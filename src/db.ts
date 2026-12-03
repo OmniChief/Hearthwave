@@ -685,8 +685,31 @@ export function listTitles(kind:BrowseKind,userId:number,query='',view:Catalogue
   // first, then exact visible names; XMLTV programme feeds never define or change this order.
   // Channels outside the template follow afterwards, grouped by the app's category order.
   const lineupEnabled=kind==='channel' && view!=='favourites';
-  const lineupIdValue=lineupEnabled ? ukSkyLineup.map(channel=>channel.xmltvId.trim().toLowerCase()).join(',') : '';
-  const lineupNameValue=lineupEnabled ? liveLineupOrder.map(title=>title.trim().replace(/#/g,'').toLowerCase()).join(',') : '';
+  const lineupAliases:Record<string,string[]>={
+    'BBC One Lon':['BBC One London','BBC One London.uk','BBC One','BBC One.uk','BBC 1','BBC 1.uk'],
+    'BBC One Scot':['BBC One Scotland','BBC One Scotland.uk','BBC One Scot.uk'],
+    'BBC One Wales':['BBC One Wales.uk'],
+    'BBC One NI':['BBC One Northern Ireland','BBC One Northern Ireland.uk','BBC One NI.uk'],
+    'BBC One NE&C':['BBC One North East & Cumbria','BBC One North East and Cumbria','BBC One North East & Cam'],
+    'BBC One Yorks':['BBC One Yorkshire','BBC One Yorkshire.uk','BBC One Yk Li','BBC One Yk&Li'],
+    'BBC One N West':['BBC One North West','BBC One North West.uk'],
+    'BBC One W Mid':['BBC One West Midlands','BBC One West Midlands.uk'],
+    'BBC One E Mid':['BBC One East Midlands','BBC One East Midlands.uk'],
+    'BBC One East E':['BBC One East','BBC One East.uk','BBC One Cambridge'],
+    'BBC One East W':['BBC One East West','BBC One East West.uk'],
+    'BBC One S East':['BBC One South East','BBC One South East.uk'],
+    'BBC One South':['BBC One South.uk'],
+    'BBC One Oxford':['BBC One Oxford.uk'],
+    'BBC One West':['BBC One West.uk'],
+    'BBC One S West':['BBC One South West','BBC One South West.uk'],
+    'BBC One CI':['BBC One Channel Island','BBC One Channel Islands','BBC One Channel Island.uk','BBC One Channel Islands.uk'],
+    'BBC Two Eng':['BBC Two England','BBC Two England.uk','BBC Two','BBC Two.uk'],
+    'BBC Two Scot':['BBC Two Scotland','BBC Two Scotland.uk'],
+    'BBC Two Wales':['BBC Two Wales.uk'],
+    'BBC Two NI':['BBC Two Northern Ireland','BBC Two Northern Ireland.uk'],
+  };
+  const lineupIdValue=lineupEnabled ? ukSkyLineup.flatMap(channel=>[channel.xmltvId,...(lineupAliases[channel.name]||[])]).map(id=>id.trim().toLowerCase()).join(',') : '';
+  const lineupNameValue=lineupEnabled ? liveLineupOrder.flatMap(title=>[title,...(lineupAliases[title]||[])]).map(title=>title.trim().replace(/#/g,'').toLowerCase()).join(',') : '';
   const lineupPosition=`COALESCE((SELECT MIN(instr(','||?||',', ','||lower(trim(v.epg_id))||',')) FROM variants v WHERE v.title_id=t.id AND v.epg_id<>'' AND instr(','||?||',', ','||lower(trim(v.epg_id))||',')>0),instr(','||?||',', ','||lower(trim(replace(t.title,'#','')))||','))`;
   const lineupOrderSql=lineupEnabled ? `CASE WHEN ${lineupPosition}=0 THEN 999999 ELSE ${lineupPosition} END` : '999999';
   const extraCategoryOrder=lineupEnabled ? `CASE t.live_genre WHEN 'General' THEN 0 WHEN 'Entertainment' THEN 1 WHEN 'Sports' THEN 2 WHEN 'Movies' THEN 3 WHEN 'News' THEN 4 WHEN 'Kids' THEN 5 WHEN 'Documentary' THEN 6 WHEN 'Music' THEN 7 ELSE 8 END` : '8';
