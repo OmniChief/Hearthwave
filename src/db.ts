@@ -827,13 +827,17 @@ function browseFilter(kind:BrowseKind,query:string,view:CatalogueView,country:st
   if(view==='watchlist')terms.push('w.title_id IS NOT NULL');
   if(country==='other')terms.push("t.channel_country NOT IN ('GB','US')");
   else if(country){terms.push('t.channel_country=?');params.push(country);}
-  if(genre){
+  if(genre==='24/7') terms.push(live247Predicate);
+  else if(genre){
     const parent=genre.endsWith('/24/7')?genre.slice(0,-5):'';
     if(parent && liveGenres.includes(parent as typeof liveGenres[number])) {
       terms.push('t.live_genre=?');params.push(parent);
       terms.push(live247Predicate);
-    } else {terms.push('t.live_genre=?');params.push(genre);}
-  }
+    } else {
+      terms.push('t.live_genre=?');params.push(genre);
+      terms.push(`NOT ${live247Predicate}`);
+    }
+  } else terms.push(`NOT ${live247Predicate}`);
   if(libraryGenre){terms.push('EXISTS(SELECT 1 FROM library_genres lg WHERE lg.title_id=t.id AND lg.genre=?)');params.push(libraryGenre);}
   const rootOnly=kind!=='episode'&&!collection&&!(kind==='library'&&view==='continue');
   const variantFilter=rootOnly?' AND v.series_parent_id IS NULL':'';
@@ -953,7 +957,7 @@ export function channelGenreCounts(country='',query='',userId=0,view:CatalogueVi
       AND (?='' OR (?='other' AND t.channel_country NOT IN ('GB','US')) OR t.channel_country=?)
       AND EXISTS (SELECT 1 FROM variants v WHERE v.title_id=t.id AND v.series_parent_id IS NULL)`;
   const params=[search,view,userId,country,country,country];
-  const genres=db.prepare(`SELECT t.live_genre AS name,COUNT(*) AS count FROM titles t WHERE ${where} GROUP BY t.live_genre`).all(...params) as Array<{name:string;count:number}>;
+  const genres=db.prepare(`SELECT t.live_genre AS name,COUNT(*) AS count FROM titles t WHERE ${where} AND NOT ${live247Predicate} GROUP BY t.live_genre`).all(...params) as Array<{name:string;count:number}>;
   const subcategories=db.prepare(`SELECT t.live_genre||'/24/7' AS name,COUNT(*) AS count FROM titles t
     WHERE ${where} AND ${live247Predicate} GROUP BY t.live_genre`).all(...params) as Array<{name:string;count:number}>;
   return [...genres,...subcategories];
