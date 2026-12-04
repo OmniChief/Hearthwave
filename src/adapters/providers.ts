@@ -323,11 +323,6 @@ class StalkerClient {
         const result = await this.call(attempt,'create_link',params);
         const address = playbackAddress(result.cmd) || playbackAddress(result.url);
         if (address) {
-          if(forceFresh&&kind==='live'){
-            let stored:string|null=null;
-            try{stored=playbackAddress(cmd);}catch{}
-            if(stored===address){failure=new ProviderError('The portal returned the same link for another viewer.');continue;}
-          }
           this.trace?.push('Selected: create_link; '+addressHint(address));
           if(this.trace){const media=new URL(address),portal=new URL(this.endpoint);this.trace.push('Media destination: '+(media.hostname===portal.hostname?'same portal hostname':'different hostname')+'; port '+(media.port||(media.protocol==='https:'?'443':'80'))+'; '+(media.origin===portal.origin?'same portal origin':'different origin'));let original:string|null=null;try{original=playbackAddress(cmd);}catch{}this.trace.push('Stored and generated addresses: '+(address===original?'identical':'different'));const known=['type','format','output','stream','channel','id','play_token','token','mac','username','password'];this.trace.push('Generated query fields (names only): '+(known.filter(k=>media.searchParams.has(k)).join(', ')||'none recognised')+'; other fields '+Array.from(media.searchParams.keys()).filter(k=>!known.includes(k)).length+'; HTML-escaped separators '+(address.includes('&amp;')?'present':'absent'));}
           return address;
@@ -338,7 +333,7 @@ class StalkerClient {
       }
     }
     // Some portals list a usable direct stream instead of generating a new link.
-    const direct = kind==='live'?(forceFresh?null:playbackAddress(cmd)):playbackAddress(cmd);
+    const direct = playbackAddress(cmd);
     if (direct) {this.trace?.push('Selected: stored direct command; '+addressHint(direct));return direct;}
     if (failure) throw failure;
     throw new ProviderError('The portal did not return a playable stream address.');
@@ -346,6 +341,7 @@ class StalkerClient {
 }
 
 const stalkerPlaybackSessions = new Map<number,{fingerprint:string;client:StalkerClient}>();
+const stalkerPlaybackQueues = new Map<number,Promise<void>>();
 function stalkerPlaybackClient(source:SourceRow,trace?:string[]):StalkerClient {
   if(trace)return new StalkerClient(source,trace);
   const fingerprint=createHash('sha256').update(JSON.stringify([source.location,source.config])).digest('hex');
@@ -519,7 +515,14 @@ function decodeStalkerStream(source:SourceRow,encoded:string):{kind:Kind;cmd:str
 
 export async function resolveProviderStream(source:SourceRow,encoded:string,trace?:string[],forceFresh=false):Promise<string>{
   const data=decodeStalkerStream(source,encoded);
-  return stalkerPlaybackClient(source,trace).resolve(data.kind,data.cmd,data.series||'',data,forceFresh);
+  const prior=stalkerPlaybackQueues.get(source.id)||Promise.resolve();
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  const queued=prior.then(()=>gate);
+  stalkerPlaybackQueues.set(source.id,queued);
+  await prior;
+  try{return await stalkerPlaybackClient(source,trace).resolve(data.kind,data.cmd,data.series||'',data,forceFresh);}
+  finally{release();if(stalkerPlaybackQueues.get(source.id)===queued)stalkerPlaybackQueues.delete(source.id);}
 }
 
 function episodeNumber(value: unknown): number {
