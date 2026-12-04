@@ -225,6 +225,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .guide-scroll { --guide-channel-width:250px; --guide-time-width:720px; max-width:100%; overflow-x:auto; overscroll-behavior-x:contain; padding-bottom:8px; }
 .guide-grid { display:grid; gap:6px; min-width:calc(var(--guide-channel-width) + var(--guide-time-width) + 38px); }
 .guide-navigation { display:grid; gap:11px; margin:18px 0; }
+.guide-summary { color:var(--muted); font-size:13px; margin:0 0 18px; }
 .guide-date-nav,.guide-slot-nav,.guide-pagination { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:9px; }
 .guide-date-nav strong { font-size:15px; color:#f3d4b8; }
 .guide-slot-nav { justify-content:flex-start; }

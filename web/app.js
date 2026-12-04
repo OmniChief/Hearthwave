@@ -94,7 +94,7 @@ function showShell() {
   navigate('home');
 }
 
-const headings = { home:'Home', library:'Library', live:'Live', play:'Play', create:'Create', community:'Community', 'my-space':'My Space', settings:'Settings' };
+const headings = { home:'Home', library:'Library', live:'Programme guide', play:'Play', create:'Create', community:'Community', 'my-space':'My Space', settings:'Settings' };
 const pageHistory = [];
 function rememberPage(destination) {
   if (destination === state.page) return;
@@ -394,7 +394,7 @@ async function renderGuideGrid() {
     return `<button type="button" class="guide-programme ${playing?'is-current':''}" data-guide-left="${left.toFixed(6)}" data-guide-width="${width.toFixed(6)}" data-guide-start="${from}" data-guide-end="${until}" data-guide-programme="${row.id}" data-programme-index="${index}" title="${esc(programme.title)} · ${esc(clock(from))}–${esc(clock(until))}" aria-label="${esc(programme.title)} on ${esc(row.title)}, ${esc(clock(from))} to ${esc(clock(until))}"><span class="guide-programme-copy"><strong>${esc(programme.title)}</strong><small>${esc(clock(from))}–${esc(clock(until))}</small></span><span class="guide-progress-fill"></span></button>`;
   };
   page.innerHTML=`<div class="preview-banner">Programme listings for your available channels from imported XMLTV feeds. Browse times in your device's timezone; channels without matched guide data can still be played.</div>
-    ${heading('Programme guide',`${result.total} channel${result.total===1?'':'s'} · ${esc(windowLabel)} · ${esc(clock(windowStartMs))}–${esc(clock(windowEndMs))}`)}
+    <p class="guide-summary">${result.total} channel${result.total===1?'':'s'} · ${esc(windowLabel)} · ${esc(clock(windowStartMs))}–${esc(clock(windowEndMs))}</p>
     <div class="toolbar"><button class="pill ${state.liveView==='all'?'active':''}" data-live-view="all">All channels</button><button class="pill ${state.liveView==='favourites'?'active':''}" data-live-view="favourites">★ Favourites</button></div>
     <div class="toolbar genre-rail"><button class="pill ${activeGenre==='all'?'active':''}" data-group="all">All genres</button>${genreButtons}</div>
     <div class="toolbar subcategory-rail" ${subcategoryCount?'':'hidden'}><button class="pill genre-subcategory ${state.liveGroup===subcategory?'active':''}" data-group="${subcategory}">24/7</button></div>
