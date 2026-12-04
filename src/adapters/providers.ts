@@ -307,8 +307,16 @@ class StalkerClient {
     await this.session(); // Do not fall back to a stored URL after failed device authentication.
     if(kind==='live'){
       this.trace?.push('Live link flags: temporary '+(flags.temporary===undefined?'unknown':flags.temporary?'yes':'no')+'; load balancing '+(flags.loadBalanced===undefined?'unknown':flags.loadBalanced?'yes':'no'));
+      if(flags.temporary===false&&flags.loadBalanced===false){
+        let direct:string|null=null;
+        try{direct=playbackAddress(cmd);}catch{}
+        if(direct&&!/^\/ch\//i.test(new URL(direct).pathname)){
+          this.trace?.push('Selected: provider-declared static direct command; '+addressHint(direct));
+          return direct;
+        }
+      }
     }
-    this.trace?.push('create_link request: forced_storage=undefined; disable_ad=0; download=0; portal Referer sent; fresh link per playback');
+    this.trace?.push('create_link request: forced_storage=undefined; disable_ad=0; download=0; portal Referer sent');
     let failure: unknown;
     for (const attempt of kind === 'series' ? ['vod','series'] : [type]) {
       try {
@@ -324,15 +332,9 @@ class StalkerClient {
         failure = error;
       }
     }
-    // Some portals expose a static command instead of generating per-playback links.
-    // Try create_link first for each viewer, then preserve that command as a fallback.
-    let direct:string|null=null;
-    try { direct=playbackAddress(cmd); } catch {}
-    const mayUseLiveFallback=kind==='live'&&flags.temporary===false&&flags.loadBalanced===false&&direct&&!/^\/ch\//i.test(new URL(direct).pathname);
-    if (direct&&(kind!=='live'||mayUseLiveFallback)) {
-      this.trace?.push('Selected: stored direct command fallback; '+addressHint(direct));
-      return direct;
-    }
+    // Some portals list a usable direct stream instead of generating a new link.
+    const direct = kind==='live'?null:playbackAddress(cmd);
+    if (direct) {this.trace?.push('Selected: stored direct command; '+addressHint(direct));return direct;}
     if (failure) throw failure;
     throw new ProviderError('The portal did not return a playable stream address.');
   }
