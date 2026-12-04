@@ -866,17 +866,17 @@ function failSource(generation,message,code='unknown') {
   clearPlaybackRecovery();
   if(state.activeTitle?.kind==='channel') {
     const attempt=currentPlaybackAttempt();
-    if(attempt) void api(`/api/titles/${state.activeTitle.id}/last-source`,{method:'DELETE',body:{variantId:attempt.variantId}}).catch(()=>{});
     disposeMedia();
     if(state.liveRetryIndex!==state.variantIndex) {
       state.liveRetryIndex=state.variantIndex;
-      $('#player-message').textContent='Live stream interrupted. Reconnecting…';
+      $('#player-message').textContent='Live stream interrupted. Requesting a fresh connection…';
       state.recoveryTimer=setTimeout(()=>{
         state.recoveryTimer=null;
         if(generation===state.playbackGeneration && !$('#player-overlay').hidden) void playVariant();
       },1800);
       return;
     }
+    if(attempt) void api(`/api/titles/${state.activeTitle.id}/last-source`,{method:'DELETE',body:{variantId:attempt.variantId}}).catch(()=>{});
     state.liveRetryIndex=-1;
     nextSource();
     return;
@@ -931,7 +931,7 @@ async function playVariant() {
   $('#photo-viewer').removeAttribute('src');
   let failureStage='provider';
   try {
-    const result = item.resolve ? await api(`/api/variants/${item.id}/${state.stalkerDebug?'debug-playback':'resolve'}`, { method:'POST' }) : {url:item.url};
+    const result = item.resolve ? await api(`/api/variants/${item.id}/${state.stalkerDebug?'debug-playback':'resolve'}`, { method:'POST',body:{fresh:state.activeTitle?.kind==='channel'&&state.liveRetryIndex===state.variantIndex} }) : {url:item.url};
     if(!alive()) return;
     const traceAttempt=currentPlaybackAttempt();
     if(state.stalkerDebug && traceAttempt?.generation===generation) {traceAttempt.trace=result.trace||[];renderPlaybackDiagnostics();}

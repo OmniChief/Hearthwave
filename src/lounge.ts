@@ -323,7 +323,7 @@ export async function loungeRequest(req:IncomingMessage,res:ServerResponse,url:U
       let address=choice.source_type==='folder'?'/api/media/'+choice.id+'/file':choice.url;
       if(choice.source_type==='stalker'&&address.startsWith('stalker:')){
         const source=getSource(choice.source_id);if(!source)return failSource(404,'This connection is no longer available.');
-        const freshViewerLink=wasChannelVariantRecentlyUsed(choice.id);
+        const freshViewerLink=f.get('fresh')==='yes'||wasChannelVariantRecentlyUsed(choice.id);
         try{address=await resolveProviderStream(source,choice.url,undefined,freshViewerLink);}catch{return failSource(502,freshViewerLink?'The portal could not issue a separate playback link for this viewer.':'This connection could not start playback.');}
       }
       if(choice.source_type!=='folder'&&!imageUrl(address))return failSource(400,'The channel connection is not a supported media address.');
@@ -349,7 +349,7 @@ export async function loungeRequest(req:IncomingMessage,res:ServerResponse,url:U
           debugPanel='<h2>Stalker direct playback debug</h2><p class="caption">Variant '+choice.id+' / Source '+choice.source_id+'; no NAS media forwarding.</p><textarea rows="12" cols="55" readonly="readonly" id="stalker-debug-report">'+esc(result.trace.join('\n'))+'</textarea>';
           if(!result.url)return render(sectionFor(item.kind),item.title,'<p class="notice">Provider link resolution failed.</p>'+debugPanel+href(detail,'Other versions'),502);
           address=result.url;
-        }else try{address=await resolveProviderStream(source,choice.url);}catch{return render(sectionFor(item.kind),item.title,'<p class="notice">This connection could not start playback.</p>'+fallback+href(detail,'Other versions'),502);}
+        }else try{address=await resolveProviderStream(source,choice.url,undefined,item.kind==='channel'&&wasChannelVariantRecentlyUsed(choice.id));}catch{return render(sectionFor(item.kind),item.title,'<p class="notice">This connection could not start playback.</p>'+fallback+href(detail,'Other versions'),502);}
       }
       if(choice.source_type!=='folder'&&!imageUrl(address))return error('The source does not offer a supported HTTP media address.');
       if(!originalRoute&&!originalTrail.length)navigation.trail=pushRoute(pushRoute(originalTrail,back),detail);

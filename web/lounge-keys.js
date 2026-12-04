@@ -12,6 +12,7 @@
   var channelSuccessSent = false, channelFailureSent = false;
   var channelRetryTimer = null;
   var channelRetryTargetId = '';
+  var channelFreshRetryAttempted = false, channelStallTimer = null, channelStableTimer = null;
   var channelRetryDelay = 10000;
   var channelStartTimer = null;
   var channelStartTimeout = 30000;
@@ -302,44 +303,76 @@
   function clearChannelStartTimer() {
     if (channelStartTimer !== null) { window.clearTimeout(channelStartTimer); channelStartTimer = null; }
   }
+  function clearChannelStallTimer() {
+    if (channelStallTimer !== null) { window.clearTimeout(channelStallTimer); channelStallTimer = null; }
+  }
+  function armChannelStallTimer() {
+    var titleId, variantId, position;
+    if (!player || player.getAttribute('data-kind') !== 'channel' || player.getAttribute('data-room') || channelStallTimer !== null || player.getAttribute('data-user-paused') === 'yes') { return; }
+    titleId = player.getAttribute('data-item');
+    variantId = player.getAttribute('data-variant');
+    position = Number(player.currentTime) || 0;
+    channelStallTimer = window.setTimeout(function () {
+      channelStallTimer = null;
+      if (!player || player.getAttribute('data-kind') !== 'channel' || player.getAttribute('data-room') || player.getAttribute('data-user-paused') === 'yes' || player.getAttribute('data-item') !== titleId || player.getAttribute('data-variant') !== variantId) { return; }
+      if (player.paused || player.readyState < 3 || Math.abs((Number(player.currentTime) || 0) - position) < 0.25) { scheduleChannelRetry(); }
+    }, 15000);
+  }
   function armChannelStartTimer() {
     var titleId, variantId;
     clearChannelStartTimer();
-    if (!player || player.getAttribute('data-kind') !== 'channel' || player.getAttribute('data-room') || player.paused) { return; }
+    if (!player || player.getAttribute('data-kind') !== 'channel' || player.getAttribute('data-room') || player.getAttribute('data-user-paused') === 'yes') { return; }
     titleId = player.getAttribute('data-item');
     variantId = player.getAttribute('data-variant');
     channelStartTimer = window.setTimeout(function () {
       channelStartTimer = null;
-      if (player && player.getAttribute('data-kind') === 'channel' && !player.getAttribute('data-room') && !player.paused && player.getAttribute('data-item') === titleId && player.getAttribute('data-variant') === variantId && player.readyState < 3) { scheduleChannelRetry(); }
+      if (player && player.getAttribute('data-kind') === 'channel' && !player.getAttribute('data-room') && player.getAttribute('data-user-paused') !== 'yes' && player.getAttribute('data-item') === titleId && player.getAttribute('data-variant') === variantId && (player.paused || player.readyState < 3)) { scheduleChannelRetry(); }
     }, channelStartTimeout);
   }
-  function scheduleChannelRetry() {
-    var fallback = currentFallback(), titleId, variantId, messageNode;
+  function scheduleChannelRetry(immediate) {
+    var fallback, titleId, variantId, messageNode, back, retrySame, delay;
     if (!player || player.getAttribute('data-kind') !== 'channel' || player.getAttribute('data-room') || !window.XMLHttpRequest) { return; }
+    reportTvSource('failure');
     messageNode = document.getElementById('media-message');
-    if (!fallback) {
-      if (messageNode) { messageNode.innerHTML = 'This connection failed. No more sources are available for this channel.'; }
-      return;
-    }
     if (channelRetryTimer !== null) { return; }
     titleId = player.getAttribute('data-item');
     variantId = player.getAttribute('data-variant');
-    channelRetryTargetId = fallback.id;
-    if (messageNode) { messageNode.innerHTML = 'This connection failed. Trying the next source in 10 seconds…'; }
+    fallback = currentFallback();
+    retrySame = !channelFreshRetryAttempted;
+    if (retrySame) {
+      channelFreshRetryAttempted = true;
+      back = fallback ? fallback.back : '/tv';
+    } else {
+      if (!fallback || Number(fallback.variant) === Number(variantId)) {
+        if (messageNode) { messageNode.innerHTML = 'The stream stopped. The fresh-link retry failed and no other connection is available.'; }
+        return;
+      }
+      back = fallback.back;
+    }
+    delay = immediate ? 0 : channelRetryDelay;
+    channelRetryTargetId = titleId;
+    if (channelStableTimer !== null) { window.clearTimeout(channelStableTimer); channelStableTimer = null; }
+    if (messageNode) { messageNode.innerHTML = retrySame ? (delay ? 'Stream interrupted. Requesting a fresh link shortly…' : 'Stream interrupted. Requesting a fresh link now…') : (delay ? 'Fresh-link retry failed. Trying another source shortly…' : 'Fresh-link retry failed. Trying another source now…'); }
     channelRetryTimer = window.setTimeout(function () {
       channelRetryTimer = null;
       channelRetryTargetId = '';
       if (!player || player.getAttribute('data-kind') !== 'channel' || player.getAttribute('data-room') || player.getAttribute('data-item') !== titleId || player.getAttribute('data-variant') !== variantId) { return; }
       fallback = currentFallback();
-      if (!fallback) {
+      if (retrySame) {
         messageNode = document.getElementById('media-message');
-        if (messageNode) { messageNode.innerHTML = 'This connection failed. No more sources are available for this channel.'; }
+        if (messageNode) { messageNode.innerHTML = 'Reconnecting with a fresh provider link…'; }
+        switchChannel(titleId, back, variantId, variantId, true);
+        return;
+      }
+      if (!fallback || Number(fallback.variant) === Number(variantId)) {
+        messageNode = document.getElementById('media-message');
+        if (messageNode) { messageNode.innerHTML = 'The stream stopped. No other connection is available.'; }
         return;
       }
       messageNode = document.getElementById('media-message');
       if (messageNode) { messageNode.innerHTML = 'Trying the next source…'; }
-      switchChannel(fallback.id, fallback.back, fallback.variant, fallback.tried);
-    }, channelRetryDelay);
+      switchChannel(fallback.id, fallback.back, fallback.variant, fallback.tried, false);
+    }, delay);
   }
   function setChannelLinks(detail, stream) {
     var links = document.getElementsByTagName('a'), i, classes;
@@ -365,15 +398,18 @@
       xhr.send(body);
     } catch (err) {}
   }
-  function switchChannel(target, back, variant, tried) {
+  function switchChannel(target, back, variant, tried, freshRetry) {
     var xhr, message, token, body;
     if (channelBusy || !window.XMLHttpRequest || !player) { return; }
     cancelChannelRetry();
     clearChannelStartTimer();
+    clearChannelStallTimer();
+    if (!freshRetry) { channelFreshRetryAttempted = false; if (channelStableTimer !== null) { window.clearTimeout(channelStableTimer); channelStableTimer = null; } }
     channelBusy = true;
     token = player.getAttribute('data-token');
     body = 'op=channel-switch&csrf=' + encodeURIComponent(token) + '&id=' + encodeURIComponent(target) + '&back=' + encodeURIComponent(back || '/tv');
     if (variant) { body += '&variant=' + encodeURIComponent(variant) + '&tried=' + encodeURIComponent(tried || player.getAttribute('data-variant')); }
+    if (freshRetry) { body += '&fresh=yes'; }
     try {
       xhr = new XMLHttpRequest();
       xhr.open('POST', '/tv/submit', true);
@@ -389,14 +425,16 @@
           if (fields.length >= 4 && Number(fields[1]) > 0) {
             setFallback(target, back, fields[2], fields[3]);
             if (Number(fields[2]) > 0) {
-              if (messageNode) { messageNode.innerHTML = 'The connection could not start. Trying another in 10 seconds…'; }
-              scheduleChannelRetry();
-            } else if (messageNode) { messageNode.innerHTML = 'This connection failed. No more sources are available for this channel.'; }
+              if (messageNode) { messageNode.innerHTML = freshRetry ? 'Fresh-link request failed. Trying another connection…' : 'The connection could not start. Trying another connection…'; }
+              if (freshRetry) { channelFreshRetryAttempted = true; }
+              scheduleChannelRetry(true);
+            } else if (messageNode) { messageNode.innerHTML = freshRetry ? 'Fresh-link request failed. No other connection is available.' : 'This connection failed. No more sources are available for this channel.'; }
           } else if (messageNode) { messageNode.innerHTML = htmlText(fields[0] || 'Could not change channel.'); }
           return;
         }
         channelSuccessSent = false;
         channelFailureSent = false;
+        if (!freshRetry) { channelFreshRetryAttempted = false; }
         try {
           player.setAttribute('data-overlay-initial', 'no');
           player.src = fields[2];
@@ -436,7 +474,7 @@
   }
   function toggleMedia() {
     if (!player || !player.play || (player.getAttribute('data-room') && player.getAttribute('data-host') !== 'yes')) { return; }
-    try { if (player.paused) { player.play(); } else { player.pause(); } } catch (err) {}
+    try { if (player.paused) { player.setAttribute('data-user-paused', 'no'); player.play(); } else { player.setAttribute('data-user-paused', 'yes'); player.pause(); } } catch (err) {}
   }
   function updateTvGuideClock() {
     var clock = document.getElementById('tv-guide-clock'), display = document.getElementById('tv-guide-current-time'), programmes, now, i, item, start, end, current, labels, j, left, width, marker, markerStart, markerEnd;
@@ -594,7 +632,17 @@
       bind(player, 'timeupdate', function () { storePosition(false); });
       bind(player, 'pause', function () { storePosition(true); });
       bind(player, 'play', armChannelStartTimer);
-      bind(player, 'playing', function () { clearChannelStartTimer(); if (player.getAttribute('data-overlay-initial') === 'yes') { showInitialChannelOverlay(); } if (channelRetryTargetId === player.getAttribute('data-item')) { cancelChannelRetry(); } reportTvSource('success'); });
+      bind(player, 'playing', function () {
+        clearChannelStartTimer();
+        clearChannelStallTimer();
+        if (player.getAttribute('data-overlay-initial') === 'yes') { showInitialChannelOverlay(); }
+        if (channelRetryTargetId === player.getAttribute('data-item')) { cancelChannelRetry(); }
+        reportTvSource('success');
+        if (channelFreshRetryAttempted) {
+          if (channelStableTimer !== null) { window.clearTimeout(channelStableTimer); }
+          channelStableTimer = window.setTimeout(function () { channelStableTimer = null; channelFreshRetryAttempted = false; }, 60000);
+        }
+      });
       bind(player, 'ended', function () {
         storePosition(true);
         var note = document.getElementById('media-message');
@@ -605,12 +653,15 @@
       if (full) { if (screen) { bind(full, 'click', fullMedia); } else { full.style.display = 'none'; } }
       bind(player, 'error', function () {
         clearChannelStartTimer();
+        clearChannelStallTimer();
         reportTvSource('failure');
         var message = document.getElementById('media-message');
-        if (message) { message.innerHTML = 'This television cannot play this source. Use Try next source or choose another version.'; }
-        scheduleChannelRetry();
+        if (message) { message.innerHTML = 'Stream interrupted. Checking the connection and preparing recovery…'; }
+        scheduleChannelRetry(true);
       });
-      bind(player, 'pause', clearChannelStartTimer);
+      bind(player, 'waiting', armChannelStallTimer);
+      bind(player, 'stalled', armChannelStallTimer);
+      bind(player, 'pause', function () { if (player.getAttribute('data-user-paused') === 'yes') { clearChannelStartTimer(); clearChannelStallTimer(); } else { armChannelStallTimer(); } });
       armChannelStartTimer();
       if (player.getAttribute('data-overlay-initial') === 'yes' && player.readyState >= 3 && !player.paused) { showInitialChannelOverlay(); }
       if (player.getAttribute('data-kind') === 'channel' && player.readyState >= 3 && !player.paused) { reportTvSource('success'); }

@@ -1009,7 +1009,8 @@ async function dispatchApi(req:IncomingMessage,res:ServerResponse,url:URL,body:B
       if(source.type!=='stalker'||variant.source_type!=='stalker'||getTitle(variant.title_id)?.kind!=='channel') throw new HttpError(404,'Stalker live channel not found.');
       return send(res,200,await debugStalkerStream(source,variant.url));
     }
-    const freshViewerLink=resolveMatch[2]==='resolve'&&variant.source_type==='stalker'&&getTitle(variant.title_id)?.kind==='channel'&&wasChannelVariantRecentlyUsed(variant.id);
+    const resolveOptions=resolveMatch[2]==='resolve'?await body(req):{};
+    const freshViewerLink=resolveMatch[2]==='resolve'&&variant.source_type==='stalker'&&getTitle(variant.title_id)?.kind==='channel'&&(resolveOptions.fresh===true||wasChannelVariantRecentlyUsed(variant.id));
     const stream = await resolveProviderStream(source,variant.url,undefined,freshViewerLink);
     if (resolveMatch[2] === 'check-playback') {
       const message = await checkMediaResponse(stream, Boolean(source.config.allowLan));
