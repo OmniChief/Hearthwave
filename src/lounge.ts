@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import type { MediaKind, User } from './model.ts';
-import { hasUsers, listTitles, countTitles, channelGenreCounts, getTitleDetail, listVariants, getVariant, getSource, listSeriesEpisodes, storedGuide, listCollections, ownedCollection, createCollection, setCollectionMembership, setFavourite, setWatchlisted, saveProgress, getUserPreferences, setUserPreferences, getBestTvChannelVariant, recordTvChannelSourceResult, dashboardStats, db } from './db.ts';
+import { hasUsers, listTitles, countTitles, channelGenreCounts, getTitleDetail, listVariants, getVariant, getSource, listSeriesEpisodes, storedGuide, listCollections, ownedCollection, createCollection, setCollectionMembership, setFavourite, setWatchlisted, saveProgress, getUserPreferences, setUserPreferences, getBestTvChannelVariant, wasChannelVariantRecentlyUsed, recordTvChannelSourceResult, dashboardStats, db } from './db.ts';
 import { resolveProviderStream, debugStalkerStream } from './adapters/providers.ts';
 import { libraryGenres } from './library-genres.ts';
 import { liveGenres } from './catalogue.ts';
@@ -323,7 +323,8 @@ export async function loungeRequest(req:IncomingMessage,res:ServerResponse,url:U
       let address=choice.source_type==='folder'?'/api/media/'+choice.id+'/file':choice.url;
       if(choice.source_type==='stalker'&&address.startsWith('stalker:')){
         const source=getSource(choice.source_id);if(!source)return failSource(404,'This connection is no longer available.');
-        try{address=await resolveProviderStream(source,choice.url);}catch{return failSource(502,'This connection could not start playback.');}
+        const freshViewerLink=wasChannelVariantRecentlyUsed(choice.id);
+        try{address=await resolveProviderStream(source,choice.url,undefined,freshViewerLink);}catch{return failSource(502,freshViewerLink?'The portal could not issue a separate playback link for this viewer.':'This connection could not start playback.');}
       }
       if(choice.source_type!=='folder'&&!imageUrl(address))return failSource(400,'The channel connection is not a supported media address.');
       const neighbours=channelNeighbours(user.id,id,back),guide=channelNowNext(id),format=(row:{title:string;start:string;end:string}|null)=>row?[row.title,row.start,row.end]:['','',''];

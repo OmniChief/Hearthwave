@@ -1146,6 +1146,16 @@ export function clearLastWorkingChannelVariant(userId:number,titleId:number,vari
     (SELECT id FROM variants WHERE title_id=? AND series_parent_id IS NULL)`).run(userId,variantId,titleId);
 }
 
+/** A recent successful start can still be active on another screen; reuse its source ID but request a distinct provider URL. */
+export function wasChannelVariantRecentlyUsed(variantId:number,minutes=30):boolean {
+  const age=Math.max(1,Math.min(240,Math.floor(minutes)));
+  const row=db.prepare(`SELECT (
+      EXISTS(SELECT 1 FROM user_channel_sources WHERE variant_id=? AND played_at>=datetime('now',?)) OR
+      EXISTS(SELECT 1 FROM tv_channel_source_health WHERE variant_id=? AND last_success_at>=datetime('now',?))
+    ) AS recent`).get(variantId,'-'+age+' minutes',variantId,'-'+age+' minutes') as {recent:number};
+  return row.recent===1;
+}
+
 export function getBestTvChannelVariant(titleId:number):number|null {
   const row=db.prepare(`SELECT h.variant_id FROM tv_channel_source_health h
     JOIN variants v ON v.id=h.variant_id JOIN titles t ON t.id=v.title_id
