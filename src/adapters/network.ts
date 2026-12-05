@@ -70,43 +70,52 @@ function retryTime(headers: IncomingHttpHeaders): number {
 }
 
 /** HTTP response and decompressed JSON bodies are both size bounded. No redirects. */
-export async function providerJson(address: string, options: { headers?: Record<string,string>; allowLan?: boolean; maxBytes?: number; onStatus?: (status:number)=>void } = {}): Promise<unknown> {
+export async function providerJson(address: string, options: { headers?: Record<string,string>; allowLan?: boolean; maxBytes?: number; timeoutMs?:number; onStatus?: (status:number)=>void } = {}): Promise<unknown> {
   return withSlot(async () => {
     const url = validateProviderUrl(address);
     const { address: ip, family } = await pinnedAddress(url, Boolean(options.allowLan));
     const maxBytes = Math.min(options.maxBytes || 8 * 1024 * 1024, 12 * 1024 * 1024);
+    const timeoutMs = Math.max(1000,Math.min(120000,options.timeoutMs ?? 15000));
+    const signal = AbortSignal.timeout(timeoutMs);
     const transport = url.protocol === 'https:' ? https : http;
-    const response = await new Promise<http.IncomingMessage>((resolve,reject) => {
-      const req = transport.request(url, {
-        autoSelectFamily:false,
-        method:'GET',signal:AbortSignal.timeout(15000),maxHeaderSize:16 * 1024,
-        headers:{'User-Agent':'Hearthwave/0.7','Accept':'application/json','Accept-Encoding':'gzip, deflate, br',...(options.headers || {})},
-        lookup:(_hostname,_options,callback) => callback(null,ip,family),
-      },resolve);
-      req.on('error',reject);
-      req.end();
-    });
     try {
-      options.onStatus?.(response.statusCode || 0);
-      if (response.statusCode === 429) throw new ProviderError('Provider rate limit reached (HTTP 429).',429,retryTime(response.headers));
-      if (response.statusCode === 401 || response.statusCode === 403) throw new ProviderError('Provider rejected the saved account or device.',502);
-      if (response.statusCode !== 200) throw new ProviderError(`Provider returned HTTP ${response.statusCode || 'unknown'}.`);
-      const encoding = String(response.headers['content-encoding'] || '').toLowerCase();
-      const decoders = {gzip:createGunzip,deflate:createInflate,br:createBrotliDecompress};
-      const decode = (decoders as Record<string,()=>NodeJS.ReadWriteStream>)[encoding];
-      if (encoding && encoding !== 'identity' && !decode) throw new ProviderError('Unsupported provider response encoding.');
-      const stream = decode ? response.pipe(decode()) : response;
-      const chunks: Buffer[] = [];
-      let size = 0;
-      for await (const part of stream) {
-        const data = Buffer.from(part);
-        size += data.length;
-        if (size > maxBytes) throw new ProviderError('Provider response exceeded the catalogue size limit.');
-        chunks.push(data);
-      }
-      try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown; }
-      catch { throw new ProviderError('Provider returned invalid JSON.'); }
-    } finally { response.destroy(); }
+      const response = await new Promise<http.IncomingMessage>((resolve,reject) => {
+        const req = transport.request(url, {
+          autoSelectFamily:false,
+          method:'GET',signal,maxHeaderSize:16 * 1024,
+          headers:{'User-Agent':'Hearthwave/0.7','Accept':'application/json','Accept-Encoding':'gzip, deflate, br',...(options.headers || {})},
+          lookup:(_hostname,_options,callback) => callback(null,ip,family),
+        },resolve);
+        req.on('error',reject);
+        req.end();
+      });
+      try {
+        options.onStatus?.(response.statusCode || 0);
+        if (response.statusCode === 429) throw new ProviderError('Provider rate limit reached (HTTP 429).',429,retryTime(response.headers));
+        if (response.statusCode === 401 || response.statusCode === 403) throw new ProviderError('Provider rejected the saved account or device.',502);
+        if (response.statusCode !== 200) throw new ProviderError(`Provider returned HTTP ${response.statusCode || 'unknown'}.`);
+        const encoding = String(response.headers['content-encoding'] || '').toLowerCase();
+        const decoders = {gzip:createGunzip,deflate:createInflate,br:createBrotliDecompress};
+        const decode = (decoders as Record<string,()=>NodeJS.ReadWriteStream>)[encoding];
+        if (encoding && encoding !== 'identity' && !decode) throw new ProviderError('Unsupported provider response encoding.');
+        const stream = decode ? response.pipe(decode()) : response;
+        const chunks: Buffer[] = [];
+        let size = 0;
+        for await (const part of stream) {
+          const data = Buffer.from(part);
+          size += data.length;
+          if (size > maxBytes) throw new ProviderError('Provider response exceeded the catalogue size limit.');
+          chunks.push(data);
+        }
+        try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown; }
+        catch { throw new ProviderError('Provider returned invalid JSON.'); }
+      } finally { response.destroy(); }
+    } catch(error) {
+      if(signal.aborted) throw new ProviderError(`Provider did not respond within ${Math.ceil(timeoutMs/1000)} seconds. Retry the request when the provider is responsive.`,504);
+      const failure=error as {name?:unknown;code?:unknown};
+      if(failure?.name==='AbortError'||failure?.code==='ABORT_ERR') throw new ProviderError('Provider ended the connection before completing its response. Retry the request.',502);
+      throw error;
+    }
   });
 }
 

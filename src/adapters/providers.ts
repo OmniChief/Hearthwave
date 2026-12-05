@@ -195,7 +195,7 @@ class StalkerClient {
     let response:unknown;
     try {
       response = await providerJson(url.toString(),{
-      allowLan:this.source.config.allowLan,maxBytes:8*1024*1024,onStatus:code=>{status=code;},
+      allowLan:this.source.config.allowLan,maxBytes:8*1024*1024,timeoutMs:45000,onStatus:code=>{status=code;},
       headers:{'User-Agent':magAgent,'X-User-Agent':'Model: MAG250; Link: Ethernet',Referer:endpoint.replace(/\/(?:server\/load|portal)\.php$/,'/c/'),Cookie:`mac=${encodeURIComponent(mac)}; stb_lang=en; timezone=GMT`,...(token?{Authorization:`Bearer ${token}`}:{})},
     });
     } catch(error) {
