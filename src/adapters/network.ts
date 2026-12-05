@@ -113,6 +113,7 @@ export async function providerJson(address: string, options: { headers?: Record<
     } catch(error) {
       if(signal.aborted) throw new ProviderError(`Provider did not respond within ${Math.ceil(timeoutMs/1000)} seconds. Retry the request when the provider is responsive.`,504);
       const failure=error as {name?:unknown;code?:unknown;message?:unknown};
+      if(failure?.code==='ETIMEDOUT') throw new ProviderError('Provider connection timed out while reading its response. Retry the request.',504);
       if(failure?.name==='AbortError'||failure?.code==='ABORT_ERR'||(typeof failure?.message==='string'&&/operation was aborted/i.test(failure.message))) throw new ProviderError('Provider ended the connection before completing its response. Retry the request.',502);
       throw error;
     }
