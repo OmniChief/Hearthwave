@@ -476,7 +476,17 @@ export async function* importProvider(source: SourceRow, categories: ProviderCat
       let advertisedTotal:number|null=null;
       for (let page = 0; page < 1000; page++) {
         onProgress?.({folder:category.name,folderIndex:index+1,folderCount:categories.length,page:page+1,listed:scanned});
-        const response = await client.call(type,'get_ordered_list',{...params,p:page});
+        let response:Entry;
+        for(let attempt=0;;attempt++) {
+          try {
+            response=await client.call(type,'get_ordered_list',{...params,p:page});
+            break;
+          } catch(error) {
+            const interrupted=error instanceof ProviderError && (error.status===504 || error.message==='Provider ended the connection before completing its response. Retry the request.');
+            if(!interrupted || attempt>=1) throw error;
+            await new Promise<void>(resolve=>setTimeout(resolve,1000));
+          }
+        }
         const {rows,total,pageSize}=stalkerPage(response);
         if (total !== null && (total>0 || rows.length===0)) advertisedTotal=total;
         if (!rows.length) {
