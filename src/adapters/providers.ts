@@ -482,7 +482,7 @@ export async function* importProvider(source: SourceRow, categories: ProviderCat
             response=await client.call(type,'get_ordered_list',{...params,p:page});
             break;
           } catch(error) {
-            const interrupted=error instanceof ProviderError && (error.status===504 || error.message==='Provider ended the connection before completing its response. Retry the request.');
+            const interrupted=error instanceof ProviderError && (error.status===504 || error.message==='Provider ended the connection before completing its response. Retry the request.' || error.message==='Provider returned HTTP 502.');
             if(!interrupted || attempt>=1) throw error;
             await new Promise<void>(resolve=>setTimeout(resolve,1000));
           }
