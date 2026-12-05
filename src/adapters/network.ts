@@ -112,8 +112,8 @@ export async function providerJson(address: string, options: { headers?: Record<
       } finally { response.destroy(); }
     } catch(error) {
       if(signal.aborted) throw new ProviderError(`Provider did not respond within ${Math.ceil(timeoutMs/1000)} seconds. Retry the request when the provider is responsive.`,504);
-      const failure=error as {name?:unknown;code?:unknown};
-      if(failure?.name==='AbortError'||failure?.code==='ABORT_ERR') throw new ProviderError('Provider ended the connection before completing its response. Retry the request.',502);
+      const failure=error as {name?:unknown;code?:unknown;message?:unknown};
+      if(failure?.name==='AbortError'||failure?.code==='ABORT_ERR'||(typeof failure?.message==='string'&&/operation was aborted/i.test(failure.message))) throw new ProviderError('Provider ended the connection before completing its response. Retry the request.',502);
       throw error;
     }
   });
