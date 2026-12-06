@@ -828,8 +828,8 @@ async function dispatchApi(req:IncomingMessage,res:ServerResponse,url:URL,body:B
     if (!['all', 'library', 'film', 'series', 'episode', 'channel', 'music', 'photo', 'game'].includes(kind)) throw new HttpError(400, 'Unsupported media kind.');
     const query = (url.searchParams.get('q') || '').slice(0, 120);
     const view=url.searchParams.get('view') || 'all';
-    const sort=url.searchParams.get('sort') || 'rating';
-    if(!['all','favourites','continue','watchlist'].includes(view) || !['title','year','added','activity','rating'].includes(sort)) throw new HttpError(400,'Unknown Library filter or sort order.');
+    const sort=url.searchParams.get('sort') || 'trending';
+    if(!['all','favourites','continue','watchlist'].includes(view) || !['title','year','added','activity','rating','trending'].includes(sort)) throw new HttpError(400,'Unknown Library filter or sort order.');
     const limit=Math.min(250,Math.max(1,Math.floor(Number(url.searchParams.get('limit') || 250) || 250)));
     const offset=Number(url.searchParams.get('offset') || 0);
     if(!Number.isSafeInteger(offset) || offset<0 || offset>1_000_000) throw new HttpError(400,'Invalid catalogue page.');

@@ -101,7 +101,7 @@ const secrets = secretStore(dataDir);
 export const db = new DatabaseSync(join(dataDir, 'hearthwave.sqlite'), { enableForeignKeyConstraints: true });
 db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000; PRAGMA synchronous = NORMAL;');
 const schemaVersion = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-if (schemaVersion > 18) throw new Error(`Database schema ${schemaVersion} requires a newer Hearthwave version.`);
+if (schemaVersion > 19) throw new Error(`Database schema ${schemaVersion} requires a newer Hearthwave version.`);
 db.exec(`
   CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -421,6 +421,9 @@ if (schemaVersion < 17) {
 if (schemaVersion < 18) {
   db.exec(`BEGIN IMMEDIATE; ALTER TABLE titles ADD COLUMN tmdb_rating_checked_at INTEGER; PRAGMA user_version = 18; COMMIT;`);
 }
+if (schemaVersion < 19) {
+  db.exec(`BEGIN IMMEDIATE; ALTER TABLE titles ADD COLUMN tmdb_trending_rank INTEGER; PRAGMA user_version = 19; COMMIT;`);
+}
 db.prepare("UPDATE sources SET status='interrupted',last_error='Previous source operation was interrupted; run it again.' WHERE status IN ('scanning','discovering','cancelling')").run();
 db.prepare("UPDATE guide_feeds SET status='interrupted',last_error='Previous guide import was interrupted; import again.' WHERE status='importing'").run();
 
@@ -469,6 +472,15 @@ export function setTmdbReadToken(token:string):void {
   db.prepare("INSERT INTO app_secrets(name,value) VALUES('tmdb_read_token',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value").run(secrets.seal(token,true));
 }
 export function saveTmdbRating(titleId:number,rating:number|null):void {db.prepare("UPDATE titles SET tmdb_rating=?,tmdb_rating_checked_at=? WHERE id=? AND kind IN ('film','series')").run(rating,Date.now(),titleId);}
+export function saveTmdbTrendingRanks(items:Array<{kind:'film'|'series';tmdbId:string;rank:number}>):void{
+  db.exec('BEGIN IMMEDIATE');
+  try{
+    db.prepare("UPDATE titles SET tmdb_trending_rank=NULL WHERE kind IN ('film','series')").run();
+    const update=db.prepare("UPDATE titles SET tmdb_trending_rank=? WHERE kind=? AND tmdb_id=?");
+    for(const item of items)update.run(item.rank,item.kind,item.tmdbId);
+    db.exec('COMMIT');
+  }catch(error){db.exec('ROLLBACK');throw error;}
+}
 
 export function saveSession(hash: string, userId: number, csrf: string, expiry: number): void {
   db.prepare('INSERT INTO sessions (token_hash,user_id,csrf_token,expires_at) VALUES (?,?,?,?)').run(hash, userId, csrf, expiry);
@@ -858,7 +870,7 @@ function reconcileSkyLineupTitles():void {
 reconcileSkyLineupTitles();
 
 export type CatalogueView='all'|'favourites'|'continue'|'watchlist';
-export type CatalogueSort='title'|'year'|'added'|'activity'|'rating';
+export type CatalogueSort='title'|'year'|'added'|'activity'|'rating'|'trending';
 export type SmartRuleKind='all'|'film'|'series'|'episode'|'music'|'photo';
 export type SmartRuleView='all'|'favourites'|'continue'|'unwatched';
 export interface SmartRules {kind:SmartRuleKind;genre:string;yearFrom:number|null;yearTo:number|null;view:SmartRuleView;query:string}
@@ -939,11 +951,11 @@ export function listTitles(kind:BrowseKind,userId:number,query='',view:Catalogue
   const lineupOrderSql=lineupEnabled ? ukSkyLineupPositionSql() : '999999';
   const extraCategoryOrder=lineupEnabled ? `CASE t.live_genre WHEN 'General' THEN 0 WHEN 'Entertainment' THEN 1 WHEN 'Sports' THEN 2 WHEN 'Movies' THEN 3 WHEN 'News' THEN 4 WHEN 'Kids' THEN 5 WHEN 'Documentary' THEN 6 WHEN 'Music' THEN 7 ELSE 8 END` : '8';
   const order=kind==='channel' ? view==='favourites' ? 'f.position,t.title COLLATE NOCASE,t.id' : `${lineupOrderSql},${extraCategoryOrder},t.title COLLATE NOCASE,t.id`:
-    {title:'t.title COLLATE NOCASE,t.id',year:'(t.year IS NULL),t.year DESC,t.title COLLATE NOCASE,t.id',added:'t.id DESC',activity:'(activity_at IS NULL),activity_at DESC,t.id DESC',rating:'(t.tmdb_rating IS NULL OR t.tmdb_rating<=0),t.tmdb_rating DESC,t.title COLLATE NOCASE,t.id'}[sort];
+    {title:'t.title COLLATE NOCASE,t.id',year:'(t.year IS NULL),t.year DESC,t.title COLLATE NOCASE,t.id',added:'t.id DESC',activity:'(activity_at IS NULL),activity_at DESC,t.id DESC',rating:'(t.tmdb_rating IS NULL OR t.tmdb_rating<=0),t.tmdb_rating DESC,t.title COLLATE NOCASE,t.id',trending:'(t.tmdb_trending_rank IS NULL),t.tmdb_trending_rank,t.title COLLATE NOCASE,t.id'}[sort];
   const outerOrder=kind==='channel'&&view==='favourites'?'t.favourite_position,t.title COLLATE NOCASE,t.id':order;
   // Select the requested page before counting versions or inspecting ROM paths.
   // No full-catalogue GROUP BY, and per-user filters can begin with a small indexed user table.
-  return db.prepare("WITH selected AS MATERIALIZED (SELECT t.id,t.kind,t.title,t.year,t.tmdb_rating,t.tmdb_rating AS rating,t.season,t.episode,t.group_name,COALESCE(NULLIF(t.artwork,''),(SELECT parent.artwork FROM variants episode_variant JOIN titles parent ON parent.id=episode_variant.series_parent_id WHERE episode_variant.title_id=t.id AND episode_variant.series_parent_id IS NOT NULL AND parent.kind='series' AND NULLIF(parent.artwork,'') IS NOT NULL ORDER BY episode_variant.id LIMIT 1)) AS artwork,t.channel_country,t.live_genre,t.canonical_key,CASE WHEN f.title_id IS NULL THEN 0 ELSE 1 END AS favourite,f.position AS favourite_position,CASE WHEN w.title_id IS NOT NULL OR (t.kind='episode' AND EXISTS(SELECT 1 FROM variants ev JOIN watchlist sw ON sw.title_id=ev.series_parent_id AND sw.user_id=? WHERE ev.title_id=t.id AND ev.series_parent_id IS NOT NULL)) THEN 1 ELSE 0 END AS watchlisted,p.position_seconds,p.updated_at AS activity_at FROM titles t"+
+  return db.prepare("WITH selected AS MATERIALIZED (SELECT t.id,t.kind,t.title,t.year,t.tmdb_rating,t.tmdb_trending_rank,t.tmdb_rating AS rating,t.season,t.episode,t.group_name,COALESCE(NULLIF(t.artwork,''),(SELECT parent.artwork FROM variants episode_variant JOIN titles parent ON parent.id=episode_variant.series_parent_id WHERE episode_variant.title_id=t.id AND episode_variant.series_parent_id IS NOT NULL AND parent.kind='series' AND NULLIF(parent.artwork,'') IS NOT NULL ORDER BY episode_variant.id LIMIT 1)) AS artwork,t.channel_country,t.live_genre,t.canonical_key,CASE WHEN f.title_id IS NULL THEN 0 ELSE 1 END AS favourite,f.position AS favourite_position,CASE WHEN w.title_id IS NOT NULL OR (t.kind='episode' AND EXISTS(SELECT 1 FROM variants ev JOIN watchlist sw ON sw.title_id=ev.series_parent_id AND sw.user_id=? WHERE ev.title_id=t.id AND ev.series_parent_id IS NOT NULL)) THEN 1 ELSE 0 END AS watchlisted,p.position_seconds,p.updated_at AS activity_at FROM titles t"+
     joins.sql+" WHERE "+filter.where+" ORDER BY "+order+" LIMIT ? OFFSET ?) "+
     "SELECT t.id,t.kind,t.title,t.year,t.rating,t.season,t.episode,t.group_name,t.artwork,t.channel_country,t.live_genre,t.favourite,t.watchlisted,t.favourite_position,t.position_seconds,CASE WHEN "+activeEpg+" THEN 1 ELSE 0 END AS epg_backed,"+
     "CASE WHEN t.kind='channel' THEN (SELECT GROUP_CONCAT(DISTINCT s.type) FROM variants v JOIN sources s ON s.id=v.source_id WHERE v.title_id=t.id AND v.series_parent_id IS NULL) ELSE NULL END AS source_types,"+
