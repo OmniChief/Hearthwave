@@ -503,7 +503,7 @@ async function dispatchApi(req:IncomingMessage,res:ServerResponse,url:URL,body:B
     const token=typeof input.token==='string'?input.token.trim():'';
     if(input.token!==undefined&&typeof input.token!=='string')throw new HttpError(400,'TMDB token must be text.');
     if(token&&(token.length<20||token.length>5000))throw new HttpError(400,'Enter a valid TMDB API Read Access Token.');
-    if(input.batchSize!==undefined&&(typeof input.batchSize!=='number'||!Number.isSafeInteger(input.batchSize)||input.batchSize<1||input.batchSize>5000))throw new HttpError(400,'TMDB batch size must be between 1 and 5,000.');
+    if(input.batchSize!==undefined&&(typeof input.batchSize!=='number'||!Number.isSafeInteger(input.batchSize)||input.batchSize<1||input.batchSize>100000))throw new HttpError(400,'TMDB batch size must be between 1 and 100,000.');
     if(input.requestRate!==undefined&&(typeof input.requestRate!=='number'||!Number.isSafeInteger(input.requestRate)||input.requestRate<1||input.requestRate>40))throw new HttpError(400,'TMDB request rate must be between 1 and 40 per second.');
     const changed=!!token||input.batchSize!==undefined||input.requestRate!==undefined;
     if(!changed)throw new HttpError(400,'Enter a token or TMDB setting to save.');
