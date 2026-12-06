@@ -1,4 +1,7 @@
-export class TmdbError extends Error {constructor(message:string,readonly status=502){super(message);}}
+export class TmdbError extends Error {
+  readonly status:number;
+  constructor(message:string,status=502){super(message);this.status=status;}
+}
 
 export async function fetchTmdbRating(kind:'film'|'series',tmdbId:string,token:string):Promise<number|null>{
   if(!/^[1-9]\d{0,11}$/.test(tmdbId))return null;
