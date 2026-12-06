@@ -840,7 +840,7 @@ function reconcileSkyLineupTitles():void {
 reconcileSkyLineupTitles();
 
 export type CatalogueView='all'|'favourites'|'continue'|'watchlist';
-export type CatalogueSort='title'|'year'|'added'|'activity';
+export type CatalogueSort='title'|'year'|'added'|'activity'|'rating';
 export type SmartRuleKind='all'|'film'|'series'|'episode'|'music'|'photo';
 export type SmartRuleView='all'|'favourites'|'continue'|'unwatched';
 export interface SmartRules {kind:SmartRuleKind;genre:string;yearFrom:number|null;yearTo:number|null;view:SmartRuleView;query:string}
@@ -921,7 +921,7 @@ export function listTitles(kind:BrowseKind,userId:number,query='',view:Catalogue
   const lineupOrderSql=lineupEnabled ? ukSkyLineupPositionSql() : '999999';
   const extraCategoryOrder=lineupEnabled ? `CASE t.live_genre WHEN 'General' THEN 0 WHEN 'Entertainment' THEN 1 WHEN 'Sports' THEN 2 WHEN 'Movies' THEN 3 WHEN 'News' THEN 4 WHEN 'Kids' THEN 5 WHEN 'Documentary' THEN 6 WHEN 'Music' THEN 7 ELSE 8 END` : '8';
   const order=kind==='channel' ? view==='favourites' ? 'f.position,t.title COLLATE NOCASE,t.id' : `${lineupOrderSql},${extraCategoryOrder},t.title COLLATE NOCASE,t.id`:
-    {title:'t.title COLLATE NOCASE,t.id',year:'(t.year IS NULL),t.year DESC,t.title COLLATE NOCASE,t.id',added:'t.id DESC',activity:'(activity_at IS NULL),activity_at DESC,t.id DESC'}[sort];
+    {title:'t.title COLLATE NOCASE,t.id',year:'(t.year IS NULL),t.year DESC,t.title COLLATE NOCASE,t.id',added:'t.id DESC',activity:'(activity_at IS NULL),activity_at DESC,t.id DESC',rating:'(t.rating IS NULL OR t.rating<=0),t.rating DESC,t.title COLLATE NOCASE,t.id'}[sort];
   const outerOrder=kind==='channel'&&view==='favourites'?'t.favourite_position,t.title COLLATE NOCASE,t.id':order;
   // Select the requested page before counting versions or inspecting ROM paths.
   // No full-catalogue GROUP BY, and per-user filters can begin with a small indexed user table.
