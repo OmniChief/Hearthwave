@@ -101,7 +101,7 @@ const secrets = secretStore(dataDir);
 export const db = new DatabaseSync(join(dataDir, 'hearthwave.sqlite'), { enableForeignKeyConstraints: true });
 db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000; PRAGMA synchronous = NORMAL;');
 const schemaVersion = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-if (schemaVersion > 17) throw new Error(`Database schema ${schemaVersion} requires a newer Hearthwave version.`);
+if (schemaVersion > 18) throw new Error(`Database schema ${schemaVersion} requires a newer Hearthwave version.`);
 db.exec(`
   CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -418,6 +418,9 @@ if (schemaVersion < 16) {
 if (schemaVersion < 17) {
   db.exec(`BEGIN IMMEDIATE; ALTER TABLE titles ADD COLUMN tmdb_rating REAL; CREATE TABLE IF NOT EXISTS app_secrets (name TEXT PRIMARY KEY,value TEXT NOT NULL); PRAGMA user_version = 17; COMMIT;`);
 }
+if (schemaVersion < 18) {
+  db.exec(`BEGIN IMMEDIATE; ALTER TABLE titles ADD COLUMN tmdb_rating_checked_at INTEGER; PRAGMA user_version = 18; COMMIT;`);
+}
 db.prepare("UPDATE sources SET status='interrupted',last_error='Previous source operation was interrupted; run it again.' WHERE status IN ('scanning','discovering','cancelling')").run();
 db.prepare("UPDATE guide_feeds SET status='interrupted',last_error='Previous guide import was interrupted; import again.' WHERE status='importing'").run();
 
@@ -461,7 +464,7 @@ export function setTmdbReadToken(token:string):void {
   if(!token){db.prepare("DELETE FROM app_secrets WHERE name='tmdb_read_token'").run();return;}
   db.prepare("INSERT INTO app_secrets(name,value) VALUES('tmdb_read_token',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value").run(secrets.seal(token,true));
 }
-export function saveTmdbRating(titleId:number,rating:number|null):void {db.prepare("UPDATE titles SET tmdb_rating=? WHERE id=? AND kind IN ('film','series')").run(rating,titleId);}
+export function saveTmdbRating(titleId:number,rating:number|null):void {db.prepare("UPDATE titles SET tmdb_rating=?,tmdb_rating_checked_at=? WHERE id=? AND kind IN ('film','series')").run(rating,Date.now(),titleId);}
 
 export function saveSession(hash: string, userId: number, csrf: string, expiry: number): void {
   db.prepare('INSERT INTO sessions (token_hash,user_id,csrf_token,expires_at) VALUES (?,?,?,?)').run(hash, userId, csrf, expiry);
