@@ -17,6 +17,49 @@ export function cancelMetadata(){if(metadataBusy()&&job){job.cancelRequested=tru
 let metadataSchemaReady=false;
 function ensureMetadataSchema(){if(metadataSchemaReady)return;db.exec("CREATE TABLE IF NOT EXISTS manual_metadata_attempts(title_id INTEGER PRIMARY KEY REFERENCES titles(id) ON DELETE CASCADE,attempted INTEGER NOT NULL)");metadataSchemaReady=true;}
 type Candidate={id:number;title:string;year:number|null;artwork:string;description:string;path:string};
+type TmdbCandidate={id:number;title:string;kind:'film'|'series';tmdb_id:string};
+const wait=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
+async function runTmdbRatingBatch(j:MetadataJob,retry:boolean,limit:number):Promise<void>{
+  const rows=db.prepare(retry
+    ?"SELECT id,title,kind,tmdb_id FROM titles WHERE kind IN ('film','series') AND tmdb_id<>'' ORDER BY COALESCE(tmdb_rating_checked_at,0),id LIMIT ?"
+    :"SELECT id,title,kind,tmdb_id FROM titles WHERE kind IN ('film','series') AND tmdb_id<>'' AND tmdb_rating IS NULL AND tmdb_rating_checked_at IS NULL ORDER BY id LIMIT ?")
+    .all(limit) as TmdbCandidate[];
+  j.total=rows.length;
+  if(!rows.length)return;
+  const token=getTmdbReadToken();
+  let cursor=0,rate=getTmdbRequestRate(),nextStart=Date.now(),consecutiveMinimumRateLimits=0,fatal=false;
+  const pace=async()=>{
+    const slot=Math.max(Date.now(),nextStart);
+    nextStart=slot+Math.ceil(1000/rate);
+    if(slot>Date.now())await wait(slot-Date.now());
+  };
+  const worker=async()=>{
+    while(!j.cancelRequested&&!fatal){
+      const index=cursor++;if(index>=rows.length)return;
+      const row=rows[index];j.current=row.title;
+      let rating:number|null=null,finished=false,succeeded=false;
+      while(!finished&&!j.cancelRequested&&!fatal){
+        await pace();
+        try{rating=await fetchTmdbRating(row.kind,row.tmdb_id,token);finished=true;succeeded=true;consecutiveMinimumRateLimits=0;}
+        catch(error){
+          if(error instanceof TmdbError&&error.status===429){
+            if(rate>1){rate=Math.max(1,Math.floor(rate/2));j.error=`TMDB rate-limited the scan; reducing to ${rate} requests per second and retrying.`;continue;}
+            if(++consecutiveMinimumRateLimits<2){await wait(1000);continue;}
+          }
+          j.failed++;j.error=error instanceof Error?error.message.slice(0,250):'TMDB lookup failed.';
+          if(error instanceof TmdbError&&[401,429].includes(error.status)||j.failed>=3){fatal=true;j.phase='error';return;}
+          finished=true;
+        }
+      }
+      if(j.cancelRequested||fatal)return;
+      if(j.error.startsWith('TMDB rate-limited'))j.error='';
+      if(succeeded&&rating!==null){saveTmdbRating(row.id,rating);j.matched++;}
+      else if(succeeded){saveTmdbRating(row.id,null);j.missed++;}
+      j.processed++;
+    }
+  };
+  await Promise.all(Array.from({length:Math.min(rate,rows.length)},()=>worker()));
+}
 const candidateSql=(kind:MetadataKind,retry:boolean)=>" FROM titles t WHERE t.kind=? AND "+
   (kind==='film'?"(COALESCE(t.artwork,'')='' OR COALESCE(t.description,'')='')":"COALESCE(t.artwork,'')=''")+
   " AND EXISTS(SELECT 1 FROM variants v JOIN sources s ON s.id=v.source_id WHERE v.title_id=t.id AND s.type='folder')"+
@@ -31,6 +74,12 @@ export function startMetadata(kind:MetadataKind,retry=false,limit=500):MetadataJ
   const j:MetadataJob={kind,phase:'running',total,processed:0,matched:0,missed:0,failed:0,current:'',started:Date.now(),finished:0,error:'',cancelRequested:false};
   job=j;
   void (async()=>{
+    if(kind==='tmdb'){
+      try{await runTmdbRatingBatch(j,retry,limit);if(j.phase!=='error')j.phase=j.cancelRequested?'cancelled':'completed';}
+      catch(e){j.phase='error';j.error=e instanceof Error?e.message.slice(0,250):'TMDB rating refresh failed.';}
+      finally{j.current='';j.finished=Date.now();}
+      return;
+    }
     // Keep only one candidate and one external request chain in flight.
     const next=kind==='tmdb'?retry?db.prepare("SELECT t.id,t.title,t.kind,t.tmdb_id FROM titles t WHERE t.kind IN ('film','series') AND t.tmdb_id<>'' ORDER BY COALESCE(t.tmdb_rating_checked_at,0),t.id LIMIT 1"):db.prepare("SELECT t.id,t.title,t.kind,t.tmdb_id FROM titles t WHERE t.kind IN ('film','series') AND t.tmdb_id<>'' AND t.tmdb_rating IS NULL AND t.tmdb_rating_checked_at IS NULL AND t.id>? ORDER BY t.id LIMIT 1"):db.prepare("SELECT t.id,t.title,t.year,t.artwork,t.description,(SELECT v.source_ref FROM variants v JOIN sources s ON s.id=v.source_id WHERE v.title_id=t.id AND s.type='folder' ORDER BY v.id LIMIT 1) AS path"+where+" AND t.id>? ORDER BY t.id LIMIT 1");
     const attempted=db.prepare('INSERT INTO manual_metadata_attempts(title_id,attempted) VALUES(?,?) ON CONFLICT(title_id) DO UPDATE SET attempted=excluded.attempted');
