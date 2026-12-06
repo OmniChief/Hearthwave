@@ -14,7 +14,7 @@ import { libraryGenres } from './library-genres.ts';
 import { qualityPreferences, type QualityPreference } from './quality.ts';
 import { BackupError, backupBusy, streamBackup } from './backup.ts';
 import { UpdateError, checkForUpdate, startUpdate, updateStatus } from './updater.ts';
-import { abortGuideImport, addGuideFeed, addSource, channelGenreCounts, completeImport, countTitles, createCollection, createSmartCollection, createUser, dashboardStats, dataDir, db, deleteCollection, deleteGuideFeed, deleteSource, enrichTitleMetadata, findUser, getGuideFeed, getGuideMapping, getLastWorkingChannelVariant, getSource, getTitle, getTitleDetail, getUserPreferences, getVariant, guideGrid, hasUsers, importBatch, libraryGenreCounts, listCategories, listCollections, listGuideFeeds, listSeriesEpisodes, liveSourceCounts, listSources, listTitles, listVariants, loadSession, ownedCollection, publicGuideFeed, publicSource, publicUsers, removeGuideMapping, removeSession, renameCollection, replaceSeriesEpisodes, saveCategories, clearSourceLiveChannels, saveGuideMapping, clearLastWorkingChannelVariant, saveLastWorkingChannelVariant, saveProgress, saveSession, saveSourceExpiry, searchGuideChannels, selectCategories, setCollectionMembership, setFavourite, moveFavourite, setFavouritePosition, setWatchlisted, setGuideStatus, setSourceStatus, setUserPreferences, storedGuide, titleExists, updateSmartCollectionRules, wasChannelVariantRecentlyUsed, type GuideFeed, type SmartRules, type SourceRow } from './db.ts';
+import { abortGuideImport, addGuideFeed, addSource, channelGenreCounts, completeImport, countTitles, createCollection, createSmartCollection, createUser, dashboardStats, dataDir, db, deleteCollection, deleteGuideFeed, deleteSource, enrichTitleMetadata, findUser, getGuideFeed, getGuideMapping, getLastWorkingChannelVariant, getSource, getTitle, getTitleDetail, getUserPreferences, getVariant, guideGrid, hasUsers, importBatch, libraryGenreCounts, listCategories, listCollections, listGuideFeeds, listSeriesEpisodes, liveSourceCounts, listSources, listTitles, listVariants, loadSession, ownedCollection, publicGuideFeed, publicSource, publicUsers, removeGuideMapping, removeSession, renameCollection, replaceSeriesEpisodes, saveCategories, clearSourceLiveChannels, saveGuideMapping, clearLastWorkingChannelVariant, saveLastWorkingChannelVariant, saveProgress, saveSession, saveSourceExpiry, searchGuideChannels, selectCategories, setCollectionMembership, setFavourite, moveFavourite, setFavouritePosition, setWatchlisted, setGuideStatus, setSourceStatus, setUserPreferences, storedGuide, titleExists, updateSmartCollectionRules, wasChannelVariantRecentlyUsed, tmdbTokenConfigured, setTmdbReadToken, type GuideFeed, type SmartRules, type SourceRow } from './db.ts';
 import { discoverProvider, discoverSeriesEpisodes, fetchTitleMetadata, importProvider, providerGuide, resolveProviderStream, debugStalkerStream, compareStalkerMediaRequests, stalkerAccountExpiry, type ProviderScanProgress } from './adapters/providers.ts';
 import { importXmltv } from './guide.ts';
 import { localSubtitles, subtitleVtt } from './subtitles.ts';
@@ -494,13 +494,22 @@ async function dispatchApi(req:IncomingMessage,res:ServerResponse,url:URL,body:B
   if(path==='/api/system/live-lineup'&&method==='POST'){
     requireWrite(req,true);requireIdle();void organiseLive();return send(res,202,{job:lineupJob});
   }
+  if(path==='/api/system/tmdb-token'&&method==='GET'){
+    if(current.user.role!=='admin')throw new HttpError(403,'Administrator access required.');
+    return send(res,200,{configured:tmdbTokenConfigured()});
+  }
+  if(path==='/api/system/tmdb-token'&&method==='POST'){
+    requireWrite(req,true);const input=await body(req,8192);
+    if(typeof input.token!=='string'||input.token.length>5000||input.token.trim().length<20)throw new HttpError(400,'Enter a valid TMDB API Read Access Token.');
+    setTmdbReadToken(input.token.trim());return send(res,200,{configured:true});
+  }
   if(path==='/api/system/activity'&&method==='GET'){
     if(current.user.role!=='admin')throw new HttpError(403,'Administrator access required.');
     return send(res,200,activity());
   }
   if(path==='/api/system/metadata'&&method==='POST'){
     requireWrite(req,true);const input=await body(req);requireIdle();
-    if(input.kind!=='film'&&input.kind!=='game')throw new HttpError(400,'Choose films or games.');
+    if(input.kind!=='film'&&input.kind!=='game'&&input.kind!=='tmdb')throw new HttpError(400,'Choose films, games or TMDB ratings.');
     if(input.retry!==undefined&&typeof input.retry!=='boolean')throw new HttpError(400,'Invalid retry setting.');
     return send(res,202,{job:startMetadata(input.kind,input.retry===true)});
   }

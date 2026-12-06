@@ -516,7 +516,7 @@ function scheduleUpdatePolling(busy=updateStartedHere) {
   },2000);
 }
 
-function maintenancePanel(activity,controls=true){
+function maintenancePanel(activity,controls=true,tmdbConfigured=false){
   const j=activity.metadata, lineup=activity.lineup;
   const active=[];
   for(const [id,job] of Object.entries(activity.sources||{}))if(['running','cancelling'].includes(job.phase))active.push('Source '+id+' · '+job.kind+' · '+job.indexed+' indexed / '+job.seen+' received');
@@ -531,8 +531,8 @@ function maintenancePanel(activity,controls=true){
     active.map(item=>'<p>'+esc(item)+'</p>').join('')+
     (lineup?'<div class="list-row"><div><strong>Live lineup · '+esc(lineup.phase)+'</strong><small>'+esc(lineup.stage)+' · '+lineup.processed+'/'+lineup.total+' · '+lineup.stations+' EPG stations · '+lineup.matched+' matched streams · '+lineup.unmatched+' unmatched ('+lineup.ambiguous+' ambiguous)</small><small>'+esc(lineup.error||'')+'</small><progress max="'+Math.max(1,lineup.total)+'" value="'+lineup.processed+'"></progress></div></div>':'')+
     (controls?'<p>Use imported EPG stations as the Live lineup and attach existing provider streams. No provider re-download is needed.</p><button class="button button-primary" data-lineup-rebuild '+(activity.busy?'disabled':'')+'>Rebuild Live lineup</button>':'')+
-    (j?'<div class="list-row"><div><strong>'+esc(j.kind==='game'?'Game artwork':'Local film metadata')+' · '+esc(j.phase)+'</strong><small>'+j.processed+'/'+j.total+' checked · '+j.matched+' updated · '+j.missed+' no match · '+j.failed+' failed</small><small>'+esc(j.current||j.error||'')+'</small><progress max="'+Math.max(1,j.total)+'" value="'+j.processed+'"></progress></div>'+(['running','cancelling'].includes(j.phase)?'<button class="button button-danger button-small" data-maintenance-cancel '+(j.cancelRequested?'disabled':'')+'>Cancel</button>':'')+'</div>':'')+
-    (controls?'<p>Metadata retrieval never starts automatically. Each run checks up to 500 missing local films or game covers. Recent unsuccessful matches are skipped for 24 hours unless you explicitly retry them.</p><label class="checkbox-row"><input type="checkbox" id="maintenance-retry"> Include recent unmatched titles</label><div class="row-actions"><button class="button button-primary" data-maintenance-start="film" '+(activity.busy?'disabled':'')+'>Fetch film metadata</button><button class="button button-primary" data-maintenance-start="game" '+(activity.busy?'disabled':'')+'>Fetch game artwork</button></div>':'')+
+    (j?'<div class="list-row"><div><strong>'+esc(j.kind==='game'?'Game artwork':j.kind==='tmdb'?'TMDB ratings':'Local film metadata')+' · '+esc(j.phase)+'</strong><small>'+j.processed+'/'+j.total+' checked · '+j.matched+' updated · '+j.missed+' no match · '+j.failed+' failed</small><small>'+esc(j.current||j.error||'')+'</small><progress max="'+Math.max(1,j.total)+'" value="'+j.processed+'"></progress></div>'+(['running','cancelling'].includes(j.phase)?'<button class="button button-danger button-small" data-maintenance-cancel '+(j.cancelRequested?'disabled':'')+'>Cancel</button>':'')+'</div>':'')+
+    (controls?'<p>Metadata retrieval never starts automatically. Film and artwork lookups check up to 500 missing local items. TMDB rating refresh uses stored TMDB IDs and reads TMDB vote averages; provider ratings are not used for display or sorting.</p><label class="checkbox-row"><input type="checkbox" id="maintenance-retry"> Include recent unmatched titles / refresh existing ratings</label><div class="row-actions"><button class="button button-primary" data-maintenance-start="film" '+(activity.busy?'disabled':'')+'>Fetch film metadata</button><button class="button button-primary" data-maintenance-start="game" '+(activity.busy?'disabled':'')+'>Fetch game artwork</button><button class="button button-primary" data-maintenance-start="tmdb" '+(!tmdbConfigured||activity.busy?'disabled':'')+'>Refresh TMDB ratings</button></div>'+(!tmdbConfigured?'<small class="field-note">Add your TMDB read token in Settings → System first.</small>':''):'')+
     '<button class="button button-quiet button-small" data-maintenance-refresh>Refresh activity</button></section>';
 }
 function scheduleActivityPolling(){
@@ -542,11 +542,11 @@ function scheduleActivityPolling(){
 }
 async function refreshActivity(){
   if(state.page!=='settings'||!['metadata','system'].includes(state.settingsTab))return;
-  const tab=state.settingsTab,result=await api('/api/system/activity');
+  const tab=state.settingsTab,result=await api('/api/system/activity'),tmdb=tab==='metadata'?await api('/api/system/tmdb-token'):{configured:false};
   if(state.page!=='settings'||state.settingsTab!==tab)return;
   const wasBusy=activityState?.busy;
   activityState=result;
-  const p=$('#maintenance-panel');if(p)p.outerHTML=maintenancePanel(result,tab==='metadata');
+  const p=$('#maintenance-panel');if(p)p.outerHTML=maintenancePanel(result,tab==='metadata',tmdb.configured);
   if(tab==='metadata'&&wasBusy&&!result.busy&&Object.values(result.guides||{}).some(j=>j.phase==='completed'||j.phase==='error')){await renderSettings();return;}
   if(tab==='metadata'){
     for(const [id,job] of Object.entries(result.guides||{})){
@@ -579,9 +579,9 @@ async function renderSettings() {
       <section class="surface" id="provider-folders-panel" hidden></section>
       <section class="surface" id="m3u-import-panel" hidden><h2>Import M3U playlist</h2><p class="field-note">Paste an authorised playlist. Stream entries are indexed progressively; the server does not proxy or transcode them.</p><form class="field-stack" id="m3u-form"><input type="hidden" name="sourceId"><label>M3U text<textarea name="playlist" spellcheck="false" required placeholder="#EXTM3U\n#EXTINF:-1 tvg-id=..."></textarea></label><button class="button button-primary" type="submit">Import playlist</button></form></section>`;
   } else if (state.settingsTab === 'metadata') {
-    const [guideResult,activity]=await Promise.all([api('/api/guide/feeds'),api('/api/system/activity')]);
+    const [guideResult,activity,tmdb]=await Promise.all([api('/api/guide/feeds'),api('/api/system/activity'),api('/api/system/tmdb-token')]);
     const feeds=guideResult.feeds;activityState=activity;
-    contents=`${maintenancePanel(activity)}<div class="info-banner">XMLTV feeds are imported when an administrator clicks Import. No NAS scheduler is required. Existing guide data stays available until a new import succeeds.</div>
+    contents=`${maintenancePanel(activity,true,tmdb.configured)}<div class="info-banner">XMLTV feeds are imported when an administrator clicks Import. No NAS scheduler is required. Existing guide data stays available until a new import succeeds.</div>
       <div class="two-col"><section class="surface"><h2>Add XMLTV guide</h2><p class="field-note">Choose a prepared guide or enter any public XMLTV/XMLTV.gz URL. UK and US public files update roughly daily, so importing once a day is sufficient.</p><div class="row-actions"><button class="button button-quiet button-small" data-guide-preset="GB">Use UK example</button><button class="button button-quiet button-small" data-guide-preset="US">Use US example</button></div><form id="guide-form" class="field-stack">
         <label>Guide name<input name="name" required maxlength="100" placeholder="UK free guide"></label>
         <label>Region<select name="country"><option value="GB">United Kingdom</option><option value="US">United States</option><option value="">Other / mixed</option></select></label>
@@ -599,7 +599,7 @@ async function renderSettings() {
       <div class="info-banner">This is a preference, not a conversion setting. If the preferred quality is unavailable, all existing sources remain available as fallbacks. Your selection is saved to your account and works across devices. No NAS transcoding is performed.</div></section>
       <section class="surface"><h2>TV controls</h2><p class="field-note">Use arrows to move between controls, OK/Enter to select and Back/Escape to return. The player also lets you choose a connection directly. TV manufacturers differ in which remote buttons they expose to the browser.</p></section>`;
   } else if (state.settingsTab === 'system') {
-    const [status,updater,activity] = await Promise.all([api('/api/system/status'),api('/api/system/update/status'),api('/api/system/activity')]);
+    const [status,updater,activity,tmdb] = await Promise.all([api('/api/system/status'),api('/api/system/update/status'),api('/api/system/activity'),api('/api/system/tmdb-token')]);
     activityState=activity;
     const days = Math.floor(status.uptimeSeconds / 86400);
     const hours = Math.floor(status.uptimeSeconds % 86400 / 3600);
@@ -612,6 +612,7 @@ async function renderSettings() {
       <p class="field-note">A temporary, consistent SQLite snapshot is created on the NAS, streamed to your browser and removed afterwards. No cloud upload or scheduler is involved. Restoring is an offline, administrator-managed operation.</p></section>
       <section class="surface"><h2>Export channel names</h2><p>Download the complete Live channel list as a CSV file with a unique channel ID for each row, in Hearthwave lineup order. Merged channels appear once; provider extras follow the supplied lineup.</p>
       <button id="download-channel-names" class="button button-quiet">Download channel names (.csv)</button></section>
+      <section class="surface"><h2>TMDB ratings</h2><p class="field-note">The token is encrypted on this NAS and never shown after saving. Hearthwave uses stored TMDB IDs to fetch TMDB vote averages for films and series. This product uses the TMDB API but is not endorsed or certified by TMDB.</p><form id="tmdb-token-form" class="field-stack"><label>TMDB API Read Access Token<input name="token" type="password" autocomplete="new-password" maxlength="5000" placeholder="${tmdb.configured?'Token saved — enter a replacement':'Paste your TMDB read token'}" required></label><button class="button button-primary" type="submit">${tmdb.configured?'Replace token':'Save token'}</button><small class="field-note">Status: ${tmdb.configured?'Token saved':'Not configured'}</small></form></section>
       ${updaterPanel(updater)}
       ${maintenancePanel(activity,false)}`;
   } else {
@@ -1186,10 +1187,15 @@ page.addEventListener('submit', async event => {
     try {await renderPage();window.scrollTo({top:0,behavior:'instant'});} catch(error) {notify(error.message,true);}
     return;
   }
-  if (!['source-form','m3u-form','user-form','folders-form','guide-form','guide-search-form','guide-map-form'].includes(form.id)) return;
+  if (!['source-form','m3u-form','user-form','folders-form','guide-form','guide-search-form','guide-map-form','tmdb-token-form'].includes(form.id)) return;
   event.preventDefault();
   const data = new FormData(form);
   try {
+    if (form.id === 'tmdb-token-form') {
+      await api('/api/system/tmdb-token',{method:'POST',body:{token:data.get('token')}});
+      notify('TMDB read token saved securely on this NAS.');
+      state.settingsTab='system';await renderSettings();return;
+    }
     if (form.id === 'guide-search-form') {
       await showGuideMappingEditor(form.dataset.titleId,String(data.get('query') || ''));
       return;
