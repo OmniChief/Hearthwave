@@ -14,7 +14,7 @@ import { libraryGenres } from './library-genres.ts';
 import { qualityPreferences, type QualityPreference } from './quality.ts';
 import { BackupError, backupBusy, streamBackup } from './backup.ts';
 import { UpdateError, checkForUpdate, startUpdate, updateStatus } from './updater.ts';
-import { abortGuideImport, addGuideFeed, addSource, channelGenreCounts, completeImport, countTitles, createCollection, createSmartCollection, createUser, dashboardStats, dataDir, db, deleteCollection, deleteGuideFeed, deleteSource, enrichTitleMetadata, findUser, getGuideFeed, getGuideMapping, getLastWorkingChannelVariant, getSource, getTitle, getTitleDetail, getUserPreferences, getVariant, guideGrid, hasUsers, importBatch, libraryGenreCounts, listCategories, listCollections, listGuideFeeds, listSeriesEpisodes, liveSourceCounts, listSources, listTitles, listVariants, loadSession, ownedCollection, publicGuideFeed, publicSource, publicUsers, removeGuideMapping, removeSession, renameCollection, replaceSeriesEpisodes, saveCategories, clearSourceLiveChannels, saveGuideMapping, clearLastWorkingChannelVariant, saveLastWorkingChannelVariant, saveProgress, saveSession, saveSourceExpiry, searchGuideChannels, selectCategories, setCollectionMembership, setFavourite, moveFavourite, setFavouritePosition, setWatchlisted, setGuideStatus, setSourceStatus, setUserPreferences, storedGuide, titleExists, updateSmartCollectionRules, wasChannelVariantRecentlyUsed, tmdbTokenConfigured, setTmdbReadToken, type GuideFeed, type SmartRules, type SourceRow } from './db.ts';
+import { abortGuideImport, addGuideFeed, addSource, channelGenreCounts, completeImport, countTitles, createCollection, createSmartCollection, createUser, dashboardStats, dataDir, db, deleteCollection, deleteGuideFeed, deleteSource, enrichTitleMetadata, findUser, getGuideFeed, getGuideMapping, getLastWorkingChannelVariant, getSource, getTitle, getTitleDetail, getUserPreferences, getVariant, guideGrid, hasUsers, importBatch, libraryGenreCounts, listCategories, listCollections, listGuideFeeds, listSeriesEpisodes, liveSourceCounts, listSources, listTitles, listVariants, loadSession, ownedCollection, publicGuideFeed, publicSource, publicUsers, removeGuideMapping, removeSession, renameCollection, replaceSeriesEpisodes, saveCategories, clearSourceLiveChannels, saveGuideMapping, clearLastWorkingChannelVariant, saveLastWorkingChannelVariant, saveProgress, saveSession, saveSourceExpiry, searchGuideChannels, selectCategories, setCollectionMembership, setFavourite, moveFavourite, setFavouritePosition, setWatchlisted, setGuideStatus, setSourceStatus, setUserPreferences, storedGuide, titleExists, updateSmartCollectionRules, wasChannelVariantRecentlyUsed, tmdbTokenConfigured, getTmdbBatchSize, getTmdbRequestRate, setTmdbBatchSize, setTmdbRequestRate, setTmdbReadToken, type GuideFeed, type SmartRules, type SourceRow } from './db.ts';
 import { discoverProvider, discoverSeriesEpisodes, fetchTitleMetadata, importProvider, providerGuide, resolveProviderStream, debugStalkerStream, compareStalkerMediaRequests, stalkerAccountExpiry, type ProviderScanProgress } from './adapters/providers.ts';
 import { importXmltv } from './guide.ts';
 import { localSubtitles, subtitleVtt } from './subtitles.ts';
@@ -496,12 +496,21 @@ async function dispatchApi(req:IncomingMessage,res:ServerResponse,url:URL,body:B
   }
   if(path==='/api/system/tmdb-token'&&method==='GET'){
     if(current.user.role!=='admin')throw new HttpError(403,'Administrator access required.');
-    return send(res,200,{configured:tmdbTokenConfigured()});
+    return send(res,200,{configured:tmdbTokenConfigured(),batchSize:getTmdbBatchSize(),requestRate:getTmdbRequestRate()});
   }
   if(path==='/api/system/tmdb-token'&&method==='POST'){
     requireWrite(req,true);const input=await body(req,8192);
-    if(typeof input.token!=='string'||input.token.length>5000||input.token.trim().length<20)throw new HttpError(400,'Enter a valid TMDB API Read Access Token.');
-    setTmdbReadToken(input.token.trim());return send(res,200,{configured:true});
+    const token=typeof input.token==='string'?input.token.trim():'';
+    if(input.token!==undefined&&typeof input.token!=='string')throw new HttpError(400,'TMDB token must be text.');
+    if(token&&(token.length<20||token.length>5000))throw new HttpError(400,'Enter a valid TMDB API Read Access Token.');
+    if(input.batchSize!==undefined&&(typeof input.batchSize!=='number'||!Number.isSafeInteger(input.batchSize)||input.batchSize<1||input.batchSize>5000))throw new HttpError(400,'TMDB batch size must be between 1 and 5,000.');
+    if(input.requestRate!==undefined&&(typeof input.requestRate!=='number'||!Number.isSafeInteger(input.requestRate)||input.requestRate<1||input.requestRate>40))throw new HttpError(400,'TMDB request rate must be between 1 and 40 per second.');
+    const changed=!!token||input.batchSize!==undefined||input.requestRate!==undefined;
+    if(!changed)throw new HttpError(400,'Enter a token or TMDB setting to save.');
+    if(token)setTmdbReadToken(token);
+    if(input.batchSize!==undefined)setTmdbBatchSize(input.batchSize as number);
+    if(input.requestRate!==undefined)setTmdbRequestRate(input.requestRate as number);
+    return send(res,200,{configured:tmdbTokenConfigured(),batchSize:getTmdbBatchSize(),requestRate:getTmdbRequestRate()});
   }
   if(path==='/api/system/activity'&&method==='GET'){
     if(current.user.role!=='admin')throw new HttpError(403,'Administrator access required.');
@@ -511,7 +520,7 @@ async function dispatchApi(req:IncomingMessage,res:ServerResponse,url:URL,body:B
     requireWrite(req,true);const input=await body(req);requireIdle();
     if(input.kind!=='film'&&input.kind!=='game'&&input.kind!=='tmdb')throw new HttpError(400,'Choose films, games or TMDB ratings.');
     if(input.retry!==undefined&&typeof input.retry!=='boolean')throw new HttpError(400,'Invalid retry setting.');
-    return send(res,202,{job:startMetadata(input.kind,input.retry===true)});
+    return send(res,202,{job:startMetadata(input.kind,input.retry===true,input.kind==='tmdb'?getTmdbBatchSize():500)});
   }
   if(path==='/api/system/metadata/cancel'&&method==='POST'){
     requireWrite(req,true);if(!metadataBusy())throw new HttpError(409,'No metadata job is active.');cancelMetadata();return send(res,202,{job:metadataStatus()});

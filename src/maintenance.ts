@@ -1,4 +1,4 @@
-import { db, enrichTitleMetadata, getTmdbReadToken, saveTmdbRating, tmdbTokenConfigured } from './db.ts';
+import { db, enrichTitleMetadata, getTmdbReadToken, getTmdbRequestRate, saveTmdbRating, tmdbTokenConfigured } from './db.ts';
 import { lookupLocalFilm } from './local-films.ts';
 import { fetchGameArtwork, clearGameArtworkCache } from './games.ts';
 import { ProviderError } from './adapters/network.ts';
@@ -68,7 +68,7 @@ export function startMetadata(kind:MetadataKind,retry=false,limit=500):MetadataJ
           if(j.failed>=3){j.processed++;j.phase='error';break;}
         }
         j.processed++;
-        if(!j.cancelRequested&&j.processed<j.total)await new Promise<void>(r=>setTimeout(r,kind==='film'?1000:kind==='tmdb'?250:100));
+        if(!j.cancelRequested&&j.processed<j.total)await new Promise<void>(r=>setTimeout(r,kind==='film'?1000:kind==='tmdb'?Math.ceil(1000/getTmdbRequestRate()):100));
       }
       if(j.phase!=='error')j.phase=j.cancelRequested?'cancelled':'completed';
     }catch(e){j.phase='error';j.error=e instanceof Error?e.message.slice(0,250):'Metadata job failed.';}

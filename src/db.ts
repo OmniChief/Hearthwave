@@ -460,6 +460,10 @@ export function setUserPreferences(userId:number,autoplayNext:boolean,qualityPre
 
 export function tmdbTokenConfigured():boolean {return !!db.prepare("SELECT 1 FROM app_secrets WHERE name='tmdb_read_token'").get();}
 export function getTmdbReadToken():string {const row=db.prepare("SELECT value FROM app_secrets WHERE name='tmdb_read_token'").get() as {value:string}|undefined;return row?secrets.open(row.value):'';}
+export function getTmdbBatchSize():number {const row=db.prepare("SELECT value FROM app_secrets WHERE name='tmdb_batch_size'").get() as {value:string}|undefined;const value=row?Number(secrets.open(row.value)):500;return Number.isSafeInteger(value)&&value>=1&&value<=5000?value:500;}
+export function setTmdbBatchSize(size:number):void {if(!Number.isSafeInteger(size)||size<1||size>5000)throw new Error('TMDB batch size must be between 1 and 5,000.');db.prepare("INSERT INTO app_secrets(name,value) VALUES('tmdb_batch_size',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value").run(secrets.seal(String(size),true));}
+export function getTmdbRequestRate():number {const row=db.prepare("SELECT value FROM app_secrets WHERE name='tmdb_request_rate'").get() as {value:string}|undefined;const value=row?Number(secrets.open(row.value)):10;return Number.isSafeInteger(value)&&value>=1&&value<=40?value:10;}
+export function setTmdbRequestRate(rate:number):void {if(!Number.isSafeInteger(rate)||rate<1||rate>40)throw new Error('TMDB request rate must be between 1 and 40 per second.');db.prepare("INSERT INTO app_secrets(name,value) VALUES('tmdb_request_rate',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value").run(secrets.seal(String(rate),true));}
 export function setTmdbReadToken(token:string):void {
   if(!token){db.prepare("DELETE FROM app_secrets WHERE name='tmdb_read_token'").run();return;}
   db.prepare("INSERT INTO app_secrets(name,value) VALUES('tmdb_read_token',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value").run(secrets.seal(token,true));
